@@ -31,6 +31,7 @@ export const counterPanel = (log: StepLog, settings: Settings, store: KeyValueSt
     const contractAddress = next.deployTxData.public.contractAddress;
     address.value = contractAddress;
     attached.value = contractAddress;
+    attached.dataset["ok"] = "true";
     rememberContract(store, settings, CONTRACT, contractAddress);
     return contractAddress;
   };
@@ -104,6 +105,7 @@ export const counterPanel = (log: StepLog, settings: Settings, store: KeyValueSt
       session = next;
       handle = undefined;
       attached.value = "none";
+      attached.dataset["ok"] = "false";
       round.value = "–";
     },
   };

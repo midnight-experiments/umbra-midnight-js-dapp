@@ -80,6 +80,8 @@ const reconnectButton = actionButton("Connect again", async () => (lastWallet ==
 const setSession = (next: Session | undefined, text: string): void => {
   session = next;
   sessionStatus.value = text;
+  // A check mark before a good state (style.css), so it reads at a glance.
+  sessionStatus.dataset["ok"] = String(next !== undefined);
   reconnectButton.hidden = true;
   for (const panel of panels) panel.setSession(next);
 };
@@ -201,16 +203,4 @@ try {
 }
 showWallets();
 
-// The wallet's popup (the shim's frame, top right) would cover the top of the log column: while it is shown, the log
-// starts below it. The frame is this page's own element; only its `hidden` attribute and its box are read.
-const walletFrame = document.querySelector<HTMLIFrameElement>("body > iframe");
-if (walletFrame !== null) {
-  const place = (): void => {
-    const below = walletFrame.hidden ? 0 : Math.max(0, Math.round(walletFrame.getBoundingClientRect().bottom));
-    document.documentElement.style.setProperty("--wallet-popup", `${below}px`);
-  };
-  new MutationObserver(place).observe(walletFrame, { attributes: true, attributeFilter: ["hidden"] });
-  addEventListener("resize", place);
-  place();
-}
 app.dataset["ready"] = "true";

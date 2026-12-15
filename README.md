@@ -6,8 +6,8 @@ test kit; the page is laid out in contract panels, so another contract adds a pa
 
 - **`src/main.ts`, `src/ui/`**: the page (plain TypeScript and DOM): settings (with a "Test" of the UmbraDB URL), the wallet list, the counter panel, and a step log with timings in a
   column on the right that stays in view. On a narrow window the log goes below the panels and its newest line is
-  repeated in a bar at the bottom. The wallet's frame is a popup in the top right corner; while it shows, the log
-  starts below it.
+  repeated in a bar at the bottom. The wallet's frame is a popup in the top right corner, over the top of the log.
+  A connected session and an attached contract carry a check mark.
 - **`src/providers.ts`**: midnight-js's providers for a connector wallet and UmbraDB (below).
 - **`src/connector-errors.ts`**: a thin wrapper of the connector's `ConnectedAPI` that records each connector error's
   `code` and `reason` before rethrowing it; midnight-js's `ProviderFailedError` drops both.

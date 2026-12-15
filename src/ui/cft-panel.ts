@@ -45,6 +45,7 @@ export const cftPanel = (log: StepLog, settings: Settings, store: KeyValueStore,
     client = next;
     address.value = next.address;
     attached.value = `${next.address} (accounts here: ${next.accounts().join(", ")})`;
+    attached.dataset["ok"] = "true";
     rememberContract(store, settings, CONTRACT, next.address);
     return next.address;
   };
@@ -164,6 +165,7 @@ export const cftPanel = (log: StepLog, settings: Settings, store: KeyValueStore,
       session = next;
       client = undefined;
       attached.value = "none";
+      attached.dataset["ok"] = "false";
       balances.textContent = "–";
       metadata.textContent = "–";
     },

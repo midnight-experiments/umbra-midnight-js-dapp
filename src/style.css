@@ -22,14 +22,21 @@ body {
   margin-top: 0;
 }
 
-/* While the wallet's popup is shown in the top right corner, the log starts below it (--wallet-popup, main.ts). */
+/* The wallet's popup opens over the top of this column and leaves it where it is. */
 .layout .log-col {
   display: flex;
   flex-direction: column;
-  margin-top: var(--wallet-popup, 0px);
-  max-height: calc(100vh - 2rem - var(--wallet-popup, 0px));
+  margin-top: 0;
+  max-height: calc(100vh - 2rem);
   position: sticky;
-  top: calc(1rem + var(--wallet-popup, 0px));
+  top: 1rem;
+}
+
+/* A good state (a connected session, an attached contract) carries a check mark. */
+output[data-ok="true"]::before {
+  color: #2e7d32;
+  content: "✓ ";
+  font-weight: 700;
 }
 
 .with-button {
