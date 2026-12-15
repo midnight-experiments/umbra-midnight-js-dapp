@@ -246,7 +246,15 @@ field inside the wallet's frame, approves the connection, and runs a scenario:
   `--cft-sweep`, `--cft-transfer` (sweep A, transfer A → B, sweep B) and `--cft-clear-memos` add the rest.
 - or a comma list of single actions (`--help` lists them).
 
-Each scenario also checks that the page's script cannot read the frame's document, local storage or IndexedDB.
+Right after connecting, each scenario reads the wallet as the page's code can (`connect` again, which the wallet
+approves again on the same connection, then `getConnectionStatus`, `getConfiguration`, `getShieldedAddresses`,
+`getDustAddress`, `getDustBalance` and `getShieldedBalances`; the balances wait for the wallet's sync) and records the
+answers and the frame's status line (`Syncing: …`, then `Synced: <kind> sync in <s> s, <MB> MB received in <n>
+requests. <n> Dust chains.`). It then checks from the frame's own origin that what Config points at answers: Config's
+node and the wallet server's `/midnight-node` accept a WebSocket (opened and closed at once, nothing sent), the proof
+server gives its version, and the material source gives a Dust proving file and the first bytes of the 2^17
+parameters. Each scenario also checks that the page's script cannot read the frame's document, local storage or
+IndexedDB.
 
 **It sends nothing by default.** Without `--send` it stops at the first approval of a transaction: it records the
 approval's text and refuses it, and the page must show the refusal's code `Rejected` and its reason. `--send` approves
@@ -255,19 +263,24 @@ transactions; `--refuse-first` then refuses the first one, checks the page shows
 ```sh
 npm run run:preprod -- --scenario counter \
   --wallet-server https://preprod-umbradb.zkdojo.com --wallet-node ws://192.168.100.82:9944 \
-  --words-file <env file> --words-var <NAME> --out <record directory>     # add --send to send
+  --wallet-prover http://127.0.0.1:10610/prover --wallet-material http://127.0.0.1:10610/srs --wallet-page-rows 17 \
+  --words-file <env file> --words-var <NAME> --profile-dir <kept profile> --out <record directory>   # add --send to send
 ```
 
 Options (each also `UMBRA_RUN_<NAME>` in the environment; `--help` prints them with their defaults): `--page-url`,
 `--wallet-url`, `--umbradb-url`, `--network` (page settings and `connect`); `--wallet-server`, `--wallet-node`,
-`--wallet-proving page|server`, `--wallet-prover`, `--wallet-material`, `--wallet-threads`, `--wallet-config <JSON>`
-(wallet Config keys of `umbra-wallet-config`; only the keys given are changed); `--action-timeout-min` (45, per
-action) and `--sync-timeout-min` (120, for the first transaction, which waits for the wallet's first sync);
-`--headed`; `--profile-dir` to keep the Chrome profile (and the wallet's synced data) between runs.
+`--wallet-proving page|server`, `--wallet-prover` (the proof server; with `page`, the page prover's fallback for a
+circuit above `--wallet-page-rows` or one the page fails), `--wallet-material`, `--wallet-threads`, `--wallet-page-rows`
+(Config `pageRows`, 0–17: the largest dApp circuit, as log2 of its rows, the page prover takes), `--wallet-config
+<JSON>` (wallet Config keys of `umbra-wallet-config`; only the keys given are changed); `--action-timeout-min` (45, per
+action; the wallet gives a dApp proof 60 minutes) and `--sync-timeout-min` (120, for the reads after connecting, which
+wait for the wallet's first sync); `--headed`; `--profile-dir` to keep the Chrome profile (the wallet's synced data,
+the page's private state store) between runs;
+`--node-direct <URL>` to also try that node from the frame.
 
 - **The words** are read from the env file at run time and put into the frame's words field from the frame's own
-  script context (key events follow the browser's focused frame and could reach the page's inputs). They and the
-  password, random per run, are never printed or written: every text of the record is redacted of the password and of
+  script context (key events follow the browser's focused frame and could reach the page's inputs). The page's
+  password is random per run. Words and password are never printed or written: every text of the record is redacted of the password and of
   any run of three or more consecutive words of the phrase, no screenshot is taken while the words field is in the
   frame, and the record is scanned for both at the end (a find fails the run). `--self-check` proves the redaction,
   the words file reader and the scan on a throwaway phrase; every run does it first.
@@ -282,8 +295,8 @@ action) and `--sync-timeout-min` (120, for the first transaction, which waits fo
   gives the JS heap only. `--shared-process` keeps the frame in the page's process; the peaks then include the page.
 - **The record** (`--out`): `steps.jsonl` (per step: times, result, checks, the page's log lines, each approval's text
   and decision, transaction hashes, blocks, contract addresses, proof times as the page logs them, key material
-  fetched, the frame's screen texts and console lines, the proof path seen (proof server requests, the page prover's
-  worker), memory), `page-console.log`, `wallet-console.log`, `shots/` (after each step and each approval),
+  fetched, the frame's screen texts and console lines, the wallet's `[umbra-proof]` lines parsed (location, rows,
+  path, fallback, ms, prover memory), the proof path they give, each approval's time from the page's click, memory), `page-console.log`, `wallet-console.log`, `shots/` (after each step and each approval),
   `run.json` (settings, Config, preflight, where the browser was left) and `summary.md`. A failure ends the run with
   exit code 1 and records the page's error with the connector `code` and `reason`; `--headed --keep-open` leaves Chrome
   as it is until Ctrl-C.

@@ -116,6 +116,12 @@ const WALLET = {
   foreignSubmitTitle: "Submit a transaction",
   refusalCode: "Rejected",
   fee: /The fee is ([0-9][0-9.,]*) DUST/,
+  /** The frame's one line while no words field or approval is shown: opening, the sync under way, the last sync. */
+  status: "#wallet-status",
+  /** That line once a sync ended: its kind, seconds, megabytes, requests and Dust chains. */
+  synced: /^Synced: (\w+) sync in ([\d.]+) s, ([\d.]+) MB received in ([\d,]+) requests\.(?: ([\d,]+) Dust chains?\.)?$/,
+  /** One line per proof in the wallet's worker (src/worker.ts): `[umbra-proof] {location, rows, path, fallback, ms, heapBytes}`. */
+  proofLine: /^\[umbra-proof\] (\{.*\})$/,
   /** The page prover's worker script (src/prove/prover-worker.ts); a proof server is reached at Config's `prover`. */
   proverWorker: /prover-worker/,
   /** Lines of the frame's console about proving or memory. */
@@ -133,9 +139,10 @@ const OPTIONS = {
   "wallet-server": { type: "string", help: "wallet Config `server`: the UmbraDB server the wallet syncs from" },
   "wallet-node": { type: "string", help: "wallet Config `node`: the node the wallet submits to" },
   "wallet-proving": { type: "string", help: "wallet Config `proving`: page | server" },
-  "wallet-prover": { type: "string", help: "wallet Config `prover`: the proof server URL" },
+  "wallet-prover": { type: "string", help: "wallet Config `prover`: the proof server URL; with proving page, the page prover's fallback (a circuit above --wallet-page-rows, or one the page fails)" },
   "wallet-material": { type: "string", help: "wallet Config `material`: where the page prover downloads its material" },
   "wallet-threads": { type: "string", help: "wallet Config `threads`: the page prover's pool size (0: as many as allowed)" },
+  "wallet-page-rows": { type: "string", help: "wallet Config `pageRows`: the largest dApp circuit (log2 of rows, 0–17) the page prover takes; a larger one goes to --wallet-prover" },
   "wallet-config": { type: "string", help: "more wallet Config keys as JSON, e.g. '{\"startDate\":\"2026-12-01\"}'" },
   scenario: { type: "string", default: "counter", help: "counter | cft | a comma list of actions (see below)" },
   until: { type: "string", help: "balance: stop at the first transaction approval, refusing it (the default without --send)" },
@@ -157,6 +164,7 @@ const OPTIONS = {
   "uasm-interval-ms": { type: "string", default: "10000", help: "interval of measureUserAgentSpecificMemory in the frame during transaction steps (0: before and after only)" },
   "shared-process": { type: "boolean", default: false, help: "leave the wallet frame in the page's renderer process (default: its own, origin-keyed)" },
   "profile-dir": { type: "string", help: "Chrome profile to use and keep (default: a fresh one, deleted at the end)" },
+  "node-direct": { type: "string", help: "wallet.node: also try this node URL from the frame, beside Config's node and the wallet server's /midnight-node" },
   chrome: { type: "string", help: "Chrome executable (default $CHROME or the standard install)" },
   "keep-open": { type: "boolean", default: false, help: "with --headed: on failure leave Chrome open until Ctrl-C" },
   "self-check": { type: "boolean", default: false, help: "only check the redaction on a throwaway phrase" },
@@ -166,7 +174,7 @@ const OPTIONS = {
 };
 
 const ACTIONS_HELP = `Actions for a list scenario (the page is always opened first):
-  connect, isolation, reload,
+  connect, wallet.read, wallet.reach, isolation, reload,
   counter.deploy, counter.attach, counter.increment, counter.decrement, counter.reset, counter.read,
   cft.deploy, cft.attach, cft.register-a, cft.register-b, cft.mint-a, cft.mint-b, cft.sweep-a, cft.sweep-b,
   cft.transfer-ab, cft.transfer-ba, cft.clear-a, cft.clear-b, cft.publish, cft.read-metadata, cft.read-balances
@@ -319,6 +327,11 @@ const walletConfig = (() => {
   if (args["wallet-prover"] !== undefined) given.prover = args["wallet-prover"];
   if (args["wallet-material"] !== undefined) given.material = args["wallet-material"];
   if (args["wallet-threads"] !== undefined) given.threads = Number(args["wallet-threads"]);
+  if (args["wallet-page-rows"] !== undefined) {
+    const rows = Number(args["wallet-page-rows"]);
+    if (!Number.isInteger(rows) || rows < 0 || rows > 17) throw new Error("--wallet-page-rows is an integer from 0 to 17");
+    given.pageRows = rows;
+  }
   if (args["wallet-config"] !== undefined) Object.assign(given, JSON.parse(args["wallet-config"]));
   return given;
 })();
@@ -366,6 +379,8 @@ let firstTransactionSeen = false;
 const memoryState = { walletPid: undefined, pagePid: undefined, shared: undefined };
 /** The page prover's workers alive now: it starts one at its first proof and keeps it for the next. */
 const proverWorkers = new Set();
+/** Every `[umbra-proof]` line of the wallet's worker, parsed, with the step it came in. */
+const proofRecords = [];
 
 try {
   if (rehearse !== undefined) {
@@ -413,6 +428,18 @@ try {
     const line = `${now()} ${message.type()} ${message.text().slice(0, 4000)}${source === "" ? "" : `  (${source.split("?")[0]})`}\n`;
     append(fromWallet ? files.walletConsole : files.pageConsole, line);
     if (fromWallet && current !== undefined) current.wallet.console.push(redact(line.trim()));
+    const proof = fromWallet ? WALLET.proofLine.exec(message.text()) : null;
+    if (proof !== null) {
+      let record;
+      try {
+        record = JSON.parse(proof[1]);
+      } catch {
+        record = { unreadable: proof[1].slice(0, 400) };
+      }
+      const kept = { at: now(), step: current?.step ?? null, ...record };
+      proofRecords.push(kept);
+      current?.wallet.proofs.push(kept);
+    }
   });
   page.on("pageerror", (error) => append(files.pageConsole, `${now()} pageerror ${error.message}\n`));
   const proverUrl = walletConfig.prover;
@@ -743,6 +770,8 @@ try {
       origin: full.origin,
       lines: full.lines.map(redact),
       feeDust: WALLET.fee.exec(full.lines.join(" "))?.[1] ?? null,
+      // From the click on the page's button that led to it, when the step clicked one.
+      shownAfterClickMs: entry.clickedAt === undefined ? null : shownAt - entry.clickedAt,
       armedAfterMs,
       decision,
       ...(why === "" ? {} : { why }),
@@ -769,7 +798,7 @@ try {
       if (attempt === 3) throw new Error(`the approval "${full.title}" stayed on screen after three clicks on ${decision}`);
     }
     entry.approvals.push(record);
-    say(`  wallet approval "${record.title}"${record.feeDust === null ? "" : `, fee ${record.feeDust} DUST`}: ${decision}${why === "" ? "" : ` (${why})`}`);
+    say(`  wallet approval "${record.title}"${record.feeDust === null ? "" : `, fee ${record.feeDust} DUST`}${record.shownAfterClickMs === null ? "" : `, shown ${(record.shownAfterClickMs / 1000).toFixed(1)} s after the click`}: ${decision}${why === "" ? "" : ` (${why})`}`);
     return decision;
   };
 
@@ -828,15 +857,19 @@ try {
     const n = entry.wallet.network;
     const workers = entry.wallet.workers.filter((u) => WALLET.proverWorker.test(u));
     const said = entry.wallet.console.join("\n");
+    const recorded = [...new Set(entry.wallet.proofs.map((p) => (p.path === "server" ? (p.fallback === null || p.fallback === undefined ? "proof server" : "proof server (fallback)") : p.path === "page" ? "page prover" : String(p.path))))];
     entry.wallet.provingPath = {
       verdict:
-        n.proofServer > 0 || /proof server/i.test(said)
+        recorded.length > 0
+          ? recorded.join(" + ")
+          : n.proofServer > 0 || /proof server/i.test(said)
           ? "proof server"
           : workers.length > 0 || n.material > 0 || /page prover/i.test(said)
             ? "page prover"
             : entry.proofs.length > 0 && proverWorkers.size > 0
               ? "page prover (its worker from an earlier step)"
               : "not seen",
+      records: entry.wallet.proofs.map(({ location, rows, path, fallback, ms, heapBytes }) => ({ location, rows, path, fallback, ms, heapBytes })),
       proofServerRequests: n.proofServer,
       materialRequests: n.material,
       proverWorkers: workers.length,
@@ -857,7 +890,7 @@ try {
       checks: [],
       values: {},
       approvals: [],
-      wallet: { console: [], screen: [], workers: [], wordsTyped: 0, network: { proofServer: 0, material: 0, sync: 0 } },
+      wallet: { console: [], screen: [], proofs: [], workers: [], wordsTyped: 0, network: { proofServer: 0, material: 0, sync: 0 } },
       memory: { intervalMs: MEMORY_MS, samples: 0 },
     };
     current = entry;
@@ -898,6 +931,7 @@ try {
     }
     entry.screenshot = await shoot(name);
     delete entry.logMark;
+    delete entry.clickedAt;
     append(files.steps, `${JSON.stringify(entry)}\n`);
     say(`  ${entry.result} in ${(entry.ms / 1000).toFixed(1)} s${entry.txHashes.length > 0 ? `, tx ${entry.txHashes.join(", ")}` : ""}${entry.memory.walletRssPeak ? `, wallet process peak ${(entry.memory.walletRssPeak / 1e6).toFixed(0)} MB` : ""}`);
     current = undefined;
@@ -923,6 +957,7 @@ try {
       const mark = await logCount();
       const refusedBefore = refusedFirst;
       await clickPage(selector);
+      entry.clickedAt = Date.now();
       await serveUntil(entry, stepFinished(mark, name), limit, `the page's step "${name}"`);
       const line = await finishedLine(mark, name);
       if (line.status === "failed") {
@@ -972,7 +1007,28 @@ try {
           entry.checks.push({ name: "the shim framed the wallet's connector page", pass: frame !== undefined, detail: WALLET_URL });
           if (frame !== undefined) {
             await frame.waitForFunction(() => document.readyState === "complete", { timeout: ACTION_MS });
-            const seen = await frame.evaluate((key) => ({ config: JSON.parse(localStorage.getItem(key) ?? "null"), isolated: globalThis.crossOriginIsolated === true }), WALLET.configKey);
+            const seen = await frame.evaluate(
+              (key) => ({
+                config: JSON.parse(localStorage.getItem(key) ?? "null"),
+                isolated: globalThis.crossOriginIsolated === true,
+                hardwareConcurrency: navigator.hardwareConcurrency ?? null,
+                sharedArrayBuffer: typeof SharedArrayBuffer === "function",
+              }),
+              WALLET.configKey,
+            );
+            // The wallet's threaded prover (src/platform/browser.ts): min(8, hardwareConcurrency) threads, or Config's
+            // `threads` below that, when the frame is cross-origin isolated; none otherwise. A dApp circuit (ZKIR v3)
+            // is proved on one thread whatever the pool.
+            const pool = Math.min(8, seen.hardwareConcurrency ?? 2);
+            const asked = Number(seen.config?.threads ?? 0);
+            entry.values.frameProver = {
+              crossOriginIsolated: seen.isolated,
+              sharedArrayBuffer: seen.sharedArrayBuffer,
+              hardwareConcurrency: seen.hardwareConcurrency,
+              threadedProverThreads: seen.isolated ? (asked > 0 ? Math.max(1, Math.min(pool, Math.round(asked))) : pool) : 0,
+              dappCircuitThreads: 1,
+            };
+            runInfo.frameProver = entry.values.frameProver;
             const same = seen.config !== null && Object.entries(walletConfig).every(([k, v]) => JSON.stringify(seen.config[k]) === JSON.stringify(v));
             entry.values.walletConfigInFrame = seen.config;
             entry.checks.push({ name: "the frame reads the Config written by the top-level visit (shared local storage)", pass: same, detail: walletConfig });
@@ -1010,6 +1066,140 @@ try {
         entry.values.session = session;
         entry.checks.push({ name: "the page's session is connected", pass: session.startsWith(PAGE.connectedPrefix), detail: session });
         if (usesShimWallet) entry.checks.push({ name: "a Connect approval naming the page's origin was shown", pass: entry.approvals.some((a) => a.title === WALLET.connectTitle && a.origin === PAGE_ORIGIN) || entry.approvals.length === 0, detail: entry.approvals.map((a) => `${a.title} ${a.origin}`) });
+      }),
+
+    "wallet.read": () =>
+      step(
+        "wallet: read through the connector (configuration, addresses, balances after the sync)",
+        async (entry) => {
+          // What the page's own code can do: connect again (the wallet asks its Connect approval again, the connection
+          // is the same), then the reads. Balances wait for the wallet's sync under way.
+          const reads = page.evaluate(
+            async (name, network, methods) => {
+              const plain = (value) => JSON.parse(JSON.stringify(value, (_key, v) => (typeof v === "bigint" ? v.toString() : v)));
+              const failure = (e) => ({ code: e?.code ?? null, reason: e?.reason ?? null, message: String(e?.message ?? e) });
+              const wallet = Object.values(window.midnight ?? {}).find((w) => w?.name === name);
+              if (wallet === undefined) return { error: { message: `no wallet named ${name} in window.midnight` } };
+              const out = { calls: {} };
+              const started = performance.now();
+              let api;
+              try {
+                api = await wallet.connect(network);
+              } catch (e) {
+                return { error: failure(e) };
+              }
+              out.connectMs = Math.round(performance.now() - started);
+              for (const method of methods) {
+                const t0 = performance.now();
+                try {
+                  const value = await api[method]();
+                  out.calls[method] = { ms: Math.round(performance.now() - t0), value: plain(value) };
+                } catch (e) {
+                  out.calls[method] = { ms: Math.round(performance.now() - t0), error: failure(e) };
+                }
+              }
+              return out;
+            },
+            args["wallet-name"],
+            NETWORK,
+            ["getConnectionStatus", "getConfiguration", "getShieldedAddresses", "getDustAddress", "getDustBalance", "getShieldedBalances"],
+          );
+          const read = await serveUntil(entry, reads, SYNC_MS, "the connector's reads (the balances wait for the wallet's sync)");
+          if (read.error !== undefined) throw new Error(`the page's connect failed: ${read.error.code ?? ""} ${read.error.reason ?? read.error.message}`);
+          entry.values.connector = read;
+          for (const [method, answer] of Object.entries(read.calls)) entry.checks.push({ name: `${method} answers`, pass: answer.error === undefined, detail: answer.error ?? answer.ms });
+          const dust = read.calls.getDustBalance?.value;
+          if (dust !== undefined) say(`  connector: Dust balance ${dust.balance} specks (cap ${dust.cap}); shielded ${JSON.stringify(read.calls.getShieldedBalances?.value ?? {})}`);
+          // The frame's own line once the sync ended: what the wallet says it took.
+          const status = await walletFrame()
+            ?.evaluate((selector) => document.querySelector(selector)?.textContent ?? "", WALLET.status)
+            .catch(() => "");
+          entry.values.walletStatus = redact(status ?? "");
+          const synced = WALLET.synced.exec(status ?? "");
+          if (synced !== null) {
+            entry.values.sync = { kind: synced[1], seconds: Number(synced[2]), megabytesDown: Number(synced[3]), requests: Number(synced[4].replaceAll(",", "")), dustChains: synced[5] === undefined ? null : Number(synced[5].replaceAll(",", "")) };
+            runInfo.walletSync = entry.values.sync;
+          }
+          const seen = stepEntries.flatMap((e) => e.wallet.screen);
+          const firstSyncing = seen.find((l) => l.text.startsWith("Syncing"));
+          const firstSynced = seen.find((l) => l.text.startsWith("Synced"));
+          entry.values.syncSeen = { firstSyncingLineAt: firstSyncing?.at ?? null, firstSyncedLineAt: firstSynced?.at ?? null, lines: seen.length };
+        },
+        { transaction: true },
+      ),
+
+    "wallet.reach": () =>
+      step("wallet: what Config points at answers the wallet's origin (node socket opened and closed, nothing sent; prover version; material files)", async (entry) => {
+        const frame = walletFrame();
+        if (frame === undefined) throw new Error("no wallet frame");
+        const config = await frame.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}") ?? {}, WALLET.configKey);
+        const configured = typeof config.node === "string" ? config.node : "";
+        // The proof server's version, and the material source's smallest file a Dust proof needs and the largest
+        // parameter file (2^17) a page proof fetches on demand: its first bytes only, with the size it reports.
+        entry.values.sources = await frame.evaluate(
+          async (prover, material) => {
+            const get = async (url, range) => {
+              const started = performance.now();
+              try {
+                const answer = await fetch(url, range === undefined ? {} : { headers: { Range: range } });
+                const body = await answer.arrayBuffer();
+                return { url, status: answer.status, bytes: body.byteLength, total: answer.headers.get("content-range")?.split("/")[1] ?? answer.headers.get("content-length"), ms: Math.round(performance.now() - started), ...(body.byteLength < 64 && /^text\//.test(answer.headers.get("content-type") ?? "") ? { text: new TextDecoder().decode(body).trim() } : {}) };
+              } catch (e) {
+                return { url, error: String(e?.message ?? e) };
+              }
+            };
+            const base = (u) => u.trim().replace(/\/+$/, "");
+            return {
+              prover: prover ? await get(`${base(prover)}/version`) : null,
+              material: material ? [await get(`${base(material)}/dust/10/spend.verifier`), await get(`${base(material)}/bls_midnight_2p17`, "bytes=0-15")] : null,
+            };
+          },
+          typeof config.prover === "string" ? config.prover : "",
+          typeof config.material === "string" ? config.material : "",
+        );
+        runInfo.sources = entry.values.sources;
+        const answered = (r) => r !== null && r !== undefined && r.error === undefined && r.status >= 200 && r.status < 300;
+        if (entry.values.sources.prover !== null) entry.checks.push({ name: "Config's proof server answers its version", pass: answered(entry.values.sources.prover), detail: entry.values.sources.prover });
+        if (entry.values.sources.material !== null) entry.checks.push({ name: "Config's material source answers a proving file and the 2^17 parameters", pass: entry.values.sources.material.every(answered), detail: entry.values.sources.material });
+        say(`  prover ${JSON.stringify(entry.values.sources.prover)}; material ${JSON.stringify(entry.values.sources.material)}`);
+        const proxy = `${WALLET_ORIGIN.replace(/^http/, "ws")}/midnight-node`;
+        const urls = [...new Set([configured, args["node-direct"], proxy].filter((u) => typeof u === "string" && u !== ""))];
+        entry.values.node = await frame.evaluate(async (list) => {
+          const open = (url) =>
+            new Promise((resolve) => {
+              const started = performance.now();
+              let socket;
+              try {
+                socket = new WebSocket(url);
+              } catch (e) {
+                resolve({ ok: false, error: String(e?.message ?? e) });
+                return;
+              }
+              let settled = false;
+              const done = (result) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve({ ...result, ms: Math.round(performance.now() - started) });
+              };
+              // A bound on the handshake only: the socket is closed as soon as it opens, before any message.
+              const timer = setTimeout(() => {
+                socket.close();
+                done({ ok: false, error: "the socket did not open within 15 s" });
+              }, 15_000);
+              socket.onopen = () => {
+                socket.close(1000);
+                done({ ok: true });
+              };
+              socket.onclose = (event) => done({ ok: false, closeCode: event.code, closeReason: event.reason });
+            });
+          const results = {};
+          for (const url of list) results[url] = await open(url);
+          return results;
+        }, urls);
+        for (const [url, result] of Object.entries(entry.values.node)) say(`  node socket ${url}: ${result.ok ? `opened in ${result.ms} ms` : `did not open (${result.error ?? `close ${result.closeCode} ${result.closeReason ?? ""}`})`}`);
+        runInfo.nodeSocket = entry.values.node;
+        entry.checks.push({ name: "Config's node accepts a WebSocket from the wallet's origin", pass: configured === "" || entry.values.node[configured]?.ok === true, detail: { configured, results: entry.values.node } });
       }),
 
     isolation: () =>
@@ -1160,6 +1350,8 @@ try {
       ? [
           ["open"],
           ["connect"],
+          ["wallet.read"],
+          ["wallet.reach"],
           ["isolation"],
           ["counter.deploy"],
           ["counter.increment", 1],
@@ -1174,6 +1366,8 @@ try {
         ? [
             ["open"],
             ["connect"],
+            ["wallet.read"],
+            ["wallet.reach"],
             ["isolation"],
             ["cft.deploy"],
             ["cft.register-a"],
@@ -1212,6 +1406,7 @@ try {
     lastPageLog: (await logSince(0).catch(() => [])).slice(-12).map((l) => redact(`${l.status} ${l.text}`)),
   };
   if (rehearsal !== undefined) runInfo.rehearsal = rehearsal.stats;
+  runInfo.proofs = proofRecords;
   if (exitCode !== 0 && args.headed && args["keep-open"]) {
     say("failed: Chrome is left open as it is; press Ctrl-C to end");
     await new Promise((r) => process.once("SIGINT", r));
@@ -1232,9 +1427,12 @@ const rows = stepEntries.map((e) => {
   const proofs = e.proofs?.map((p) => `${p.circuit} ${(p.ms / 1000).toFixed(1)} s${p.failed ? " (failed)" : ""}`).join(", ") || "–";
   return `| ${e.index} | ${e.step} | ${e.result} | ${(e.ms / 1000).toFixed(1)} s | ${e.txHashes?.join("<br>") || "–"} | ${proofs} | ${e.wallet.provingPath?.verdict ?? "–"} | ${mb(e.memory.walletRssPeak)} |`;
 });
-const approvals = stepEntries.flatMap((e) => e.approvals.map((a) => `- step ${e.index}, **${a.title}** (${a.origin}), ${a.decision}${a.why ? ` (${a.why})` : ""}, armed after ${a.armedAfterMs} ms:\n${a.lines.map((l) => `  - ${l}`).join("\n")}`));
+const approvals = stepEntries.flatMap((e) => e.approvals.map((a) => `- step ${e.index}, **${a.title}** (${a.origin}), ${a.decision}${a.why ? ` (${a.why})` : ""}${a.shownAfterClickMs === null || a.shownAfterClickMs === undefined ? "" : `, shown ${(a.shownAfterClickMs / 1000).toFixed(1)} s after the click`}, armed after ${a.armedAfterMs} ms:\n${a.lines.map((l) => `  - ${l}`).join("\n")}`));
 const failures = stepEntries.filter((e) => e.result === "failed").map((e) => `- step ${e.index} ${e.step}: ${e.error?.message ?? ""}${e.error?.page ? `\n  - page: ${e.error.page.line}${e.error.page.code ? `\n  - connector code ${e.error.page.code}, reason: ${e.error.page.reason}` : ""}` : ""}`);
 const firstMemory = stepEntries.find((e) => e.memory.after !== undefined)?.memory.after;
+const readEntry = stepEntries.find((e) => e.values.connector !== undefined);
+const connectorCalls = readEntry === undefined ? [] : Object.entries(readEntry.values.connector.calls).map(([method, a]) => `- \`${method}\` (${a.ms} ms): ${a.error === undefined ? `\`${JSON.stringify(a.value)}\`` : `${a.error.code ?? ""} ${a.error.reason ?? a.error.message}`}`);
+const proofRows = proofRecords.map((r) => `| ${r.step ?? "–"} | ${r.location ?? "–"} | ${r.rows ?? "–"} | ${r.path ?? "–"} | ${r.fallback ?? "–"} | ${r.ms ?? "–"} | ${r.heapBytes === null || r.heapBytes === undefined ? "–" : mb(r.heapBytes)} |`);
 const summary = `# Run ${runInfo.startedAt}
 
 - Mode: ${runInfo.mode}; scenario ${runInfo.scenario}; ${SEND ? "sends transactions" : "stops at the first transaction approval"}.
@@ -1247,6 +1445,20 @@ const summary = `# Run ${runInfo.startedAt}
 | # | Step | Result | Duration | Transaction hash | Proofs (page's prove call to answer) | Proof path | Wallet process peak |
 |---|---|---|---|---|---|---|---|
 ${rows.join("\n")}
+
+## The wallet
+
+- Frame: ${runInfo.frameProver === undefined ? "not measured" : `cross-origin isolated ${runInfo.frameProver.crossOriginIsolated}, SharedArrayBuffer ${runInfo.frameProver.sharedArrayBuffer}, hardwareConcurrency ${runInfo.frameProver.hardwareConcurrency}, threaded prover ${runInfo.frameProver.threadedProverThreads} threads, dApp circuits on ${runInfo.frameProver.dappCircuitThreads}`}.
+- Sync (the frame's line): ${runInfo.walletSync === undefined ? (readEntry?.values.walletStatus || "not seen") : `${runInfo.walletSync.kind} sync in ${runInfo.walletSync.seconds} s, ${runInfo.walletSync.megabytesDown} MB received in ${runInfo.walletSync.requests} requests, ${runInfo.walletSync.dustChains ?? "–"} Dust chains`}.
+- Node WebSocket from the wallet's origin: ${runInfo.nodeSocket === undefined ? "not checked" : Object.entries(runInfo.nodeSocket).map(([u, r]) => `${u} ${r.ok ? `opened (${r.ms} ms)` : `did not open (${r.error ?? `close ${r.closeCode}`})`}`).join("; ")}.
+- Config's sources from the wallet's origin: ${runInfo.sources === undefined ? "not checked" : [runInfo.sources.prover, ...(runInfo.sources.material ?? [])].filter(Boolean).map((r) => `${r.url} ${r.error ?? `${r.status}${r.total ? `, ${r.total} bytes` : ""}${r.text ? ` "${r.text}"` : ""}`}`).join("; ")}.
+- Memory after the reads (sync done): ${readEntry?.memory.after === undefined ? "–" : `wallet process ${mb(readEntry.memory.after.walletRss)}, in-frame ${typeof readEntry.memory.after.frame?.uasm === "object" ? mb(readEntry.memory.after.frame.uasm.bytes) : "–"}`}.
+
+${connectorCalls.join("\n") || "No connector reads."}
+
+## Proofs (the wallet's \`[umbra-proof]\` lines)
+
+${proofRows.length === 0 ? "none" : `| Step | Location | Rows | Path | Fallback | ms | Prover memory |\n|---|---|---|---|---|---|---|\n${proofRows.join("\n")}`}
 
 ## Approvals
 
