@@ -7,8 +7,9 @@ import "./node-shims/globals.js";
 import type { ConnectedAPI } from "@midnightntwrk/dapp-connector-api";
 import { validatePassword } from "@midnight-ntwrk/midnight-js-utils";
 
-import { installShim } from "#connector-shim";
+import { installShim } from "./connector-shim/shim.js";
 import { ConnectorErrorLog, recordingConnectedAPI } from "./connector-errors.js";
+import { disconnectedText, watchDisconnection } from "./disconnection.js";
 import { openSession, type Session } from "./providers.js";
 import { loadSettings, saveSettings, type Settings } from "./settings.js";
 import { counterPanel } from "./ui/counter-panel.js";
@@ -58,12 +59,27 @@ const passwordInput = h("input", { id: "password", type: "password", autocomplet
 /** The private state password, held in this page's memory only, from the first connect until the page closes. */
 let password: string | undefined;
 let session: Session | undefined;
+/** The wallet of the last connect, offered again when the wallet ends the connection. */
+let lastWallet: WalletEntry | undefined;
+const reconnectButton = actionButton("Connect again", async () => (lastWallet === undefined ? undefined : connect(lastWallet)), { id: "reconnect", hidden: true });
 
 const setSession = (next: Session | undefined, text: string): void => {
   session = next;
   sessionStatus.value = text;
+  reconnectButton.hidden = true;
   for (const panel of panels) panel.setSession(next);
 };
+
+watchDisconnection(
+  connectorLog,
+  () => session !== undefined,
+  (failure) => {
+    const text = disconnectedText(failure);
+    setSession(undefined, text);
+    reconnectButton.hidden = lastWallet === undefined;
+    log.add("failed", text);
+  },
+);
 
 /** Writes, reads back and removes one record, so a wrong store or a failing IndexedDB shows before a contract does. */
 const checkPrivateStore = async (opened: Session): Promise<void> => {
@@ -89,6 +105,7 @@ const connect = async (wallet: WalletEntry): Promise<void> => {
     passwordInput.disabled = true;
     passwordInput.placeholder = "held for this page";
   }
+  lastWallet = wallet;
   setSession(undefined, `connecting to ${wallet.name}…`);
   const connected = await log.step(`connect ${wallet.name} (${settings.networkId})`, () => wallet.api.connect(settings.networkId));
   if (connected === undefined) {
@@ -157,7 +174,7 @@ app.replaceChildren(
     h("div", { class: "row" }, h("label", { for: "password" }, "Private state password "), passwordInput, h("span", { class: "hint" }, " at least 16 characters, typed once per page load")),
     walletList,
     actionButton("Find wallets again", async () => showWallets(), { id: "wallets-refresh" }),
-    h("p", {}, "Session: ", sessionStatus),
+    h("p", {}, "Session: ", sessionStatus, " ", reconnectButton),
   ),
   ...panels.map((panel) => panel.element),
   h("section", { class: "panel", id: "log-panel" }, h("h2", {}, "Log"), log.element),

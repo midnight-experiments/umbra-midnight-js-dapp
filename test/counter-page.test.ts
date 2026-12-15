@@ -12,10 +12,12 @@ import { SucceedEntirely } from "@midnight-ntwrk/midnight-js-types";
 import { MemoryLevel } from "memory-level";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { installShim } from "#connector-shim";
+import { CHANNEL, PROTOCOL_VERSION } from "../src/connector-shim/protocol.js";
+import { installShim, type MessageEventLike } from "../src/connector-shim/shim.js";
 import { ConnectorErrorLog, isConnectorError, recordingConnectedAPI } from "../src/connector-errors.js";
 import { attachCounter, COUNTER_PRIVATE_STATE_ID, deployCounter, readRound } from "../src/contracts/counter.js";
 import { describeError } from "../src/describe-error.js";
+import { disconnectedText, watchDisconnection } from "../src/disconnection.js";
 import { openSession, type Session, type SessionEvent } from "../src/providers.js";
 import { checkSettings, DEFAULT_SETTINGS, loadSettings, recallContract, rememberContract, saveSettings } from "../src/settings.js";
 import { listWallets } from "../src/wallets.js";
@@ -268,6 +270,93 @@ describe("the counter through a connector wallet", () => {
   });
 });
 
+describe("a wallet that ends the connection", () => {
+  const WALLET_URL = "http://127.0.0.1:10610/connector.html";
+  const WALLET_ORIGIN = "http://127.0.0.1:10610";
+
+  /** The Umbra web client's connector page as the shim sees it: messages in through the frame, out to the window. */
+  const bridgedWallet = () => {
+    const listeners = new Set<(event: MessageEventLike) => void>();
+    const fakeWindow = {
+      midnight: {} as Record<string, unknown>,
+      addEventListener: (_: "message", l: (event: MessageEventLike) => void) => void listeners.add(l),
+      removeEventListener: (_: "message", l: (event: MessageEventLike) => void) => void listeners.delete(l),
+    };
+    const calls: string[] = [];
+    const contentWindow = {
+      postMessage: (message: unknown) => {
+        const { id, method } = message as { id: number; method: string };
+        calls.push(method);
+        const result = method === "getConnectionStatus" ? { status: "connected", networkId: NETWORK } : null;
+        queueMicrotask(() => send({ id, result }));
+      },
+    };
+    const send = (data: Record<string, unknown>): void => {
+      for (const listener of listeners) listener({ data: { channel: CHANNEL, version: PROTOCOL_VERSION, ...data }, origin: WALLET_ORIGIN, source: contentWindow });
+    };
+    const shim = installShim({ walletUrl: WALLET_URL, window: fakeWindow, createFrame: () => ({ contentWindow, hidden: true }) });
+    send({ notice: "ready" });
+    return { shim, send, calls, contentWindow };
+  };
+
+  it("ends the page's session at the first call that fails Disconnected after a logout, and connects again", async () => {
+    const { shim, send, calls } = bridgedWallet();
+    const log = new ConnectorErrorLog();
+    let open = true;
+    const ended: string[] = [];
+    watchDisconnection(
+      log,
+      () => open,
+      (failure) => {
+        open = false;
+        ended.push(disconnectedText(failure));
+      },
+    );
+
+    const connected = recordingConnectedAPI(await shim.api.connect(NETWORK), log);
+    expect(await connected.getConnectionStatus()).toEqual({ status: "connected", networkId: NETWORK });
+
+    send({ notice: "disconnected" });
+    expect(shim.frame.hidden).toBe(true);
+    await expect(connected.getShieldedAddresses()).rejects.toMatchObject({ type: "DAppConnectorAPIError", code: "Disconnected" });
+    expect(ended).toEqual([
+      "disconnected by the wallet (getShieldedAddresses: the wallet's page loaded again since this connection was made: connect again); connect again",
+    ]);
+    // A second failure of the same ended session does not end it twice; the status is answered by the shim itself.
+    await expect(connected.getDustBalance()).rejects.toMatchObject({ code: "Disconnected" });
+    expect(ended).toHaveLength(1);
+    expect(await connected.getConnectionStatus()).toEqual({ status: "disconnected" });
+
+    // Connecting again gives a working connection.
+    open = true;
+    const again = recordingConnectedAPI(await shim.api.connect(NETWORK), log);
+    expect(await again.getConnectionStatus()).toEqual({ status: "connected", networkId: NETWORK });
+    expect(calls).toEqual(["connect", "getConnectionStatus", "connect", "getConnectionStatus"]);
+    expect(ended).toHaveLength(1);
+    shim.close();
+  });
+
+  it("fails a call still waiting when the wallet logs out", async () => {
+    const { shim, send, contentWindow } = bridgedWallet();
+    const log = new ConnectorErrorLog();
+    const ended: string[] = [];
+    watchDisconnection(log, () => ended.length === 0, (failure) => ended.push(failure.method));
+    const connected = recordingConnectedAPI(await shim.api.connect(NETWORK), log);
+    // A call the wallet never answers: its answer would come after the user's approval.
+    const answering = contentWindow.postMessage;
+    let posted: () => void = () => {};
+    const sent = new Promise<void>((resolve) => (posted = resolve));
+    contentWindow.postMessage = () => posted();
+    const waiting = connected.balanceUnsealedTransaction("00");
+    await sent;
+    send({ notice: "disconnected" });
+    await expect(waiting).rejects.toMatchObject({ code: "Disconnected", reason: "the wallet ended the connection (it was logged out): connect again" });
+    expect(ended).toEqual(["balanceUnsealedTransaction"]);
+    contentWindow.postMessage = answering;
+    shim.close();
+  });
+});
+
 describe("settings", () => {
   const store = () => {
     const items = new Map<string, string>();
@@ -302,7 +391,7 @@ describe("settings", () => {
 describe("the connector shim copy", () => {
   it("is the web client's protocol.ts and shim.ts at the commit SOURCE names", () => {
     // A drift guard by design: compares file bytes (as git blob ids) with the ids recorded at the copy.
-    expect(execFileSync("node", ["scripts/check-shim.mjs"], { encoding: "utf8" })).toContain("equal the web client's files at 32f6325");
+    expect(execFileSync("node", ["scripts/check-shim.mjs"], { encoding: "utf8" })).toContain("equal the web client's files at 8db7881");
   });
 });
 

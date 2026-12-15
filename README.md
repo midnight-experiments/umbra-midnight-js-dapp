@@ -133,9 +133,12 @@ midnight-js's own compiled counter (the `increment` prover key's SHA-256 matches
 `src/connector-shim/protocol.ts` and `shim.ts` are byte-for-byte copies from the Umbra web client at the commit in
 `src/connector-shim/SOURCE`, which also records each file's git blob id. `npm run shim:check` compares the copies
 with those ids; given a web client checkout, it also checks the commit there and fails when the files changed at its
-`HEAD` (or `--ref`). Under TypeScript 7's DOM types the copied `shim.ts` does not type-check (`HTMLIFrameElement.hidden`
-is `boolean | string`), so the type check reads `shim.types.d.ts` through the `#connector-shim` import, while the
-bundler and the tests run the copy.
+`HEAD` (or `--ref <commit>`), reading git objects only, never the checkout's working tree. The page imports the copy
+directly and type-checks it.
+
+When the wallet ends the connection (its page reloaded, or the user logged out in it), the shim fails every waiting
+and later call of that connection `Disconnected`. The page ends its session at the first such failure, says so in the
+session line and the log, and offers "Connect again" for the same wallet.
 
 ## Headless Chrome check
 

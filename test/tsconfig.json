@@ -3,6 +3,5 @@
   "compilerOptions": {
     "types": ["vite/client", "node"]
   },
-  "include": ["**/*.ts", "../scripts/**/*.ts"],
-  "exclude": ["../src/connector-shim/shim.ts"]
+  "include": ["**/*.ts", "../scripts/**/*.ts"]
 }

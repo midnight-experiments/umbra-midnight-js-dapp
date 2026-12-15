@@ -8,12 +8,6 @@
   "engines": {
     "node": ">=24"
   },
-  "imports": {
-    "#connector-shim": {
-      "types": "./src/connector-shim/shim.types.d.ts",
-      "default": "./src/connector-shim/shim.ts"
-    }
-  },
   "scripts": {
     "postinstall": "node scripts/apply-patches.mjs",
     "dev": "vite",
