@@ -422,7 +422,7 @@ describe("settings", () => {
 describe("the connector shim copy", () => {
   it("is the web client's protocol.ts and shim.ts at the commit SOURCE names", () => {
     // A drift guard by design: compares file bytes (as git blob ids) with the ids recorded at the copy.
-    expect(execFileSync("node", ["scripts/check-shim.mjs"], { encoding: "utf8" })).toContain("equal the web client's files at 78441c1");
+    expect(execFileSync("node", ["scripts/check-shim.mjs"], { encoding: "utf8" })).toContain("equal the web client's files at 0e2c0f6");
   });
 });
 

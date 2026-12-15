@@ -18,6 +18,7 @@ import { describeCall, describeSessionEvent } from "./ui/describe.js";
 import { actionButton, h } from "./ui/dom.js";
 import type { ContractPanel } from "./ui/panel.js";
 import { StepLog } from "./ui/step-log.js";
+import { testUmbradb } from "./umbradb-test.js";
 import { listWallets, type WalletEntry } from "./wallets.js";
 
 /** A contract address no contract has, under which the session writes and reads one record to check the store. */
@@ -50,6 +51,20 @@ const saveButton = actionButton(
     }
   },
   { id: "settings-save" },
+);
+/** Whether the UmbraDB URL in the field, saved or not, answers this page. */
+const umbraTestResult = h("output", { id: "umbradb-test-result", class: "test-result" });
+const umbraTestButton = actionButton(
+  "Test",
+  async () => {
+    umbraTestResult.value = "Testing…";
+    umbraTestResult.dataset["reached"] = "";
+    const result = await testUmbradb(umbraInput.value);
+    umbraTestResult.value = result.text;
+    umbraTestResult.dataset["reached"] = String(result.reached);
+    log.add(result.reached ? "done" : "failed", `test UmbraDB ${umbraInput.value.trim()}: ${result.text}`, result.details);
+  },
+  { id: "umbradb-test" },
 );
 
 // ── wallets and session ────────────────────────────────────────────────────────────────────────────────────────
@@ -149,17 +164,32 @@ app.replaceChildren(
     "Contracts read from the UmbraDB server below, never from the wallet's indexer. ",
     h("span", { id: "isolation" }, `Cross-origin isolated: ${String(globalThis.crossOriginIsolated === true)}.`),
   ),
-  h("section", { class: "panel", id: "settings" }, h("h2", {}, "Settings"), h("div", { class: "grid" }, umbraLabel, umbraInput, walletLabel, walletInput, networkLabel, networkInput), saveButton),
   h(
-    "section",
-    { class: "panel", id: "connect" },
-    h("h2", {}, "Wallet"),
-    walletList,
-    actionButton("Find wallets again", async () => showWallets(), { id: "wallets-refresh" }),
-    h("p", {}, "Session: ", sessionStatus, " ", reconnectButton),
+    "div",
+    { class: "layout" },
+    h(
+      "div",
+      { class: "main-col" },
+      h(
+        "section",
+        { class: "panel", id: "settings" },
+        h("h2", {}, "Settings"),
+        h("div", { class: "grid" }, umbraLabel, h("span", { class: "with-button" }, umbraInput, umbraTestButton), walletLabel, walletInput, networkLabel, networkInput),
+        h("p", { class: "row" }, umbraTestResult),
+        saveButton,
+      ),
+      h(
+        "section",
+        { class: "panel", id: "connect" },
+        h("h2", {}, "Wallet"),
+        walletList,
+        actionButton("Find wallets again", async () => showWallets(), { id: "wallets-refresh" }),
+        h("p", {}, "Session: ", sessionStatus, " ", reconnectButton),
+      ),
+      ...panels.map((panel) => panel.element),
+    ),
+    h("aside", { class: "panel log-col", id: "log-panel" }, h("h2", {}, "Log"), log.element),
   ),
-  ...panels.map((panel) => panel.element),
-  h("section", { class: "panel", id: "log-panel" }, h("h2", {}, "Log"), log.element),
   log.latest,
 );
 
@@ -170,4 +200,17 @@ try {
   log.add("failed", "the Umbra web client shim did not start", [error instanceof Error ? error.message : String(error)]);
 }
 showWallets();
+
+// The wallet's popup (the shim's frame, top right) would cover the top of the log column: while it is shown, the log
+// starts below it. The frame is this page's own element; only its `hidden` attribute and its box are read.
+const walletFrame = document.querySelector<HTMLIFrameElement>("body > iframe");
+if (walletFrame !== null) {
+  const place = (): void => {
+    const below = walletFrame.hidden ? 0 : Math.max(0, Math.round(walletFrame.getBoundingClientRect().bottom));
+    document.documentElement.style.setProperty("--wallet-popup", `${below}px`);
+  };
+  new MutationObserver(place).observe(walletFrame, { attributes: true, attributeFilter: ["hidden"] });
+  addEventListener("resize", place);
+  place();
+}
 app.dataset["ready"] = "true";

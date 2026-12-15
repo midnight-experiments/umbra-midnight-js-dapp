@@ -4,8 +4,10 @@ An example dApp page that deploys and calls Midnight contracts with midnight-js 
 wallet, reading the chain from an UmbraDB server instead of the Midnight indexer. It runs the counter of midnight-js's
 test kit; the page is laid out in contract panels, so another contract adds a panel.
 
-- **`src/main.ts`, `src/ui/`**: the page (plain TypeScript and DOM): settings, the wallet list, the counter panel, a step log with timings; the newest log line is repeated in a bar at the
-  bottom of the window.
+- **`src/main.ts`, `src/ui/`**: the page (plain TypeScript and DOM): settings (with a "Test" of the UmbraDB URL), the wallet list, the counter panel, and a step log with timings in a
+  column on the right that stays in view. On a narrow window the log goes below the panels and its newest line is
+  repeated in a bar at the bottom. The wallet's frame is a popup in the top right corner; while it shows, the log
+  starts below it.
 - **`src/providers.ts`**: midnight-js's providers for a connector wallet and UmbraDB (below).
 - **`src/connector-errors.ts`**: a thin wrapper of the connector's `ConnectedAPI` that records each connector error's
   `code` and `reason` before rethrowing it; midnight-js's `ProviderFailedError` drops both.

@@ -730,7 +730,19 @@ try {
       { polling: 100, timeout: 60_000 },
       selector,
     );
-    await frame.click(selector);
+    // The click goes where a person's would: the frame's place in the window plus the target's place in the frame.
+    // (`frame.click` takes its point wrongly for a frame that is a popup in a corner, in a process of its own: the
+    // first click missed, and on a scrolled page it found no point at all.)
+    const inFrame = await frame.$eval(selector, (el) => {
+      el.scrollIntoView({ block: "nearest" });
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    const host = await page.$eval(PAGE.shimFrame, (f) => {
+      const r = f.getBoundingClientRect();
+      return { x: r.x + f.clientLeft, y: r.y + f.clientTop };
+    });
+    await page.mouse.click(host.x + inFrame.x, host.y + inFrame.y);
   };
 
   const typeWords = async (entry) => {
@@ -806,6 +818,9 @@ try {
     record.screenshot = await shoot(`${entry.step}-approval-${full.title}`);
     const key = JSON.stringify([full.title, full.lines]);
     for (let attempt = 1; ; attempt++) {
+      // The full-page picture above changes the window for a moment, and the wallet disarms an approval whose frame
+      // changed (its protection against a page that moves the frame under the pointer): wait until it is armed again.
+      await frame.waitForSelector(decision === "approve" ? WALLET.approveArmed : WALLET.refuseArmed, { timeout: 60_000 });
       await clickInFrame(frame, decision === "approve" ? WALLET.approve : WALLET.refuse);
       const gone = await frame
         .waitForFunction(
