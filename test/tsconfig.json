@@ -1,7 +1,14 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["vite/client", "node"]
+    "types": [
+      "vite/client",
+      "node"
+    ],
+    "allowImportingTsExtensions": true
   },
-  "include": ["**/*.ts", "../scripts/**/*.ts"]
+  "include": [
+    "**/*.ts",
+    "../scripts/**/*.ts"
+  ]
 }

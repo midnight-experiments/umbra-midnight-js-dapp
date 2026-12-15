@@ -12,6 +12,7 @@ import { ConnectorErrorLog, recordingConnectedAPI } from "./connector-errors.js"
 import { disconnectedText, watchDisconnection } from "./disconnection.js";
 import { openSession, type Session, type SessionEvent } from "./providers.js";
 import { loadSettings, saveSettings, type Settings } from "./settings.js";
+import { cftPanel } from "./ui/cft-panel.js";
 import { counterPanel } from "./ui/counter-panel.js";
 import { describeCall, describeSessionEvent } from "./ui/describe.js";
 import { actionButton, h } from "./ui/dom.js";
@@ -53,7 +54,7 @@ const saveButton = actionButton(
 
 // ── wallets and session ────────────────────────────────────────────────────────────────────────────────────────
 
-const panels: ContractPanel[] = [counterPanel(log, settings, localStorage, location.origin)];
+const panels: ContractPanel[] = [counterPanel(log, settings, localStorage, location.origin), cftPanel(log, settings, localStorage, location.origin)];
 const walletList = h("ul", { id: "wallets", class: "wallets" });
 const sessionStatus = h("output", { id: "session-status" }, "not connected");
 const passwordInput = h("input", { id: "password", type: "password", autocomplete: "off", minlength: "16", size: "32" });

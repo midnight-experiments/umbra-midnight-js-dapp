@@ -1,0 +1,18 @@
+The files in this folder come from the CFT client, compiled there with Compact 0.36.1 (runtime 0.21.0):
+
+repository: https://github.com/SundaeSwap-finance/cft-client
+commit: 1e801e1f500ffeb70d41a5da53ac3de256825da8
+CftToken.compact            contract/CftToken.compact (reference only: it imports OpenZeppelin's
+                            @openzeppelin/compact-contracts 0.4.0-alpha.5, MIT, from that repository's node_modules)
+vendor/Mip0018.compact      contract/vendor/Mip0018.compact (Apache-2.0, see its header)
+managed/contract/           contract/managed/contract/ (the generated JavaScript and its types)
+managed/compiler/           contract/managed/compiler/ (contract description and integrity manifest)
+managed/zkir/               contract/managed/zkir/
+managed/keys/*.verifier     contract/managed/keys/*.verifier
+
+The prover keys (12.3 MB to 180.4 MB, 349 MB with the rest) are not copied: the page serves the whole compiled
+directory from where it was built (CFT_MANAGED_DIR). The server refuses a directory whose manifest does not certify
+managed/contract/index.js as it is here, so keys and contract code always come from one build.
+
+The cft-client repository carries no licence file; src/contracts/cft/oz-cft/ and src/contracts/cft/mip0018.ts are
+ports of its src/oz-cft/ and src/mip0018.ts to the browser (SHA-256 from @noble/hashes, no Node built-ins).

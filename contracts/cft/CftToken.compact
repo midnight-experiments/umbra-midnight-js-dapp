@@ -1,0 +1,68 @@
+// A ConfidentialFungibleToken (OpenZeppelin v0.4.0-alpha.5) with a single minter.
+// Only the value operations are exported: a full surface may not fit one deploy transaction.
+// publishMetadata emits MIP-0018 token metadata (midnight-experiments/mip-0018), minter only.
+pragma language_version >= 0.26.0;
+
+import CompactStandardLibrary;
+import "../node_modules/@openzeppelin/compact-contracts/token/ConfidentialFungibleToken" prefix CFT_;
+import "../node_modules/@openzeppelin/compact-contracts/crypto/ElGamal" prefix ElGamal_;
+import "vendor/Mip0018" prefix Mip0018_;
+
+export { CFT_EscrowEntry, ElGamal_Ciphertext };
+
+export {
+  CFT__balances,
+  CFT__pending,
+  CFT__encryptionKeys,
+  CFT__memos,
+  CFT__escrow,
+  CFT__creditEpochs,
+  CFT__name,
+  CFT__symbol,
+  CFT__decimals
+};
+
+// The minter's account id, persistentHash(sk) as CFT computes it.
+export sealed ledger minter: Bytes<32>;
+
+// The module's own witnesses are not visible here, so the minter proves its secret through this one.
+witness wit_MinterSK(): Bytes<32>;
+
+constructor(name_: Opaque<"string">, symbol_: Opaque<"string">, decimals_: Uint<8>, minter_: Bytes<32>) {
+  CFT_initialize(name_, symbol_, decimals_);
+  minter = disclose(minter_);
+}
+
+export circuit register(): Bytes<32> {
+  return CFT_register();
+}
+
+circuit assertMinter(): [] {
+  assert(disclose(CFT_computeAccountId(wit_MinterSK()) == minter), "CftToken: caller is not the minter");
+}
+
+export circuit mint(account: Bytes<32>, value: Uint<128>): [] {
+  assertMinter();
+  CFT__mint(account, value);
+}
+
+// Emits one MIP-0018 TokenMetadata event (a Misc event named "mip-0018:token-metadata[v1]") with this payload.
+// The client builds the payload and checks it against the MIP's rules; the circuit does not, since Compact cannot
+// parse variable-length records. Anyone who can call this can rename or withdraw the token, hence minter only.
+// It is called when the token is first described and for rare updates such as a rename, never by mint or transfer.
+export circuit publishMetadata(payload: Bytes<256>): [] {
+  assertMinter();
+  Mip0018_emitPayload(payload);
+}
+
+export circuit transfer(to: Bytes<32>, value: Uint<128>): Bytes<32> {
+  return CFT_transfer(to, value);
+}
+
+export circuit sweep(): Bytes<32> {
+  return CFT_sweep();
+}
+
+export circuit clearMemos(expectedEpoch: Uint<64>): [] {
+  return CFT_clearMemos(expectedEpoch);
+}

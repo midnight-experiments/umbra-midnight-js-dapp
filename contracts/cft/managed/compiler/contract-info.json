@@ -1,0 +1,459 @@
+{
+  "compiler-version": "0.36.1",
+  "compiler-commit": "7fa3a117c5e7efe9d2c51da04263e5f0b3509144",
+  "language-version": "0.28.0",
+  "runtime-version": "0.21.0",
+  "circuits": [
+    {
+      "name": "register",
+      "pure": false,
+      "proof": true,
+      "arguments": [
+      ],
+      "result-type": {
+        "type-name": "Bytes",
+        "length": 32
+      }
+    },
+    {
+      "name": "mint",
+      "pure": false,
+      "proof": true,
+      "arguments": [
+        {
+          "name": "account",
+          "type": {
+            "type-name": "Bytes",
+            "length": 32
+          }
+        },
+        {
+          "name": "value",
+          "type": {
+            "type-name": "Uint",
+            "maxval": 340282366920938463463374607431768211455
+          }
+        }
+      ],
+      "result-type": {
+        "type-name": "Tuple",
+        "types": [
+        ]
+      }
+    },
+    {
+      "name": "publishMetadata",
+      "pure": false,
+      "proof": true,
+      "arguments": [
+        {
+          "name": "payload",
+          "type": {
+            "type-name": "Bytes",
+            "length": 256
+          }
+        }
+      ],
+      "result-type": {
+        "type-name": "Tuple",
+        "types": [
+        ]
+      }
+    },
+    {
+      "name": "transfer",
+      "pure": false,
+      "proof": true,
+      "arguments": [
+        {
+          "name": "to",
+          "type": {
+            "type-name": "Bytes",
+            "length": 32
+          }
+        },
+        {
+          "name": "value",
+          "type": {
+            "type-name": "Uint",
+            "maxval": 340282366920938463463374607431768211455
+          }
+        }
+      ],
+      "result-type": {
+        "type-name": "Bytes",
+        "length": 32
+      }
+    },
+    {
+      "name": "sweep",
+      "pure": false,
+      "proof": true,
+      "arguments": [
+      ],
+      "result-type": {
+        "type-name": "Bytes",
+        "length": 32
+      }
+    },
+    {
+      "name": "clearMemos",
+      "pure": false,
+      "proof": true,
+      "arguments": [
+        {
+          "name": "expectedEpoch",
+          "type": {
+            "type-name": "Uint",
+            "maxval": 18446744073709551615
+          }
+        }
+      ],
+      "result-type": {
+        "type-name": "Tuple",
+        "types": [
+        ]
+      }
+    }
+  ],
+  "witnesses": [
+    {
+      "name": "wit_ConfidentialTokenSK",
+      "arguments": [
+      ],
+      "result type": {
+        "type-name": "Bytes",
+        "length": 32
+      }
+    },
+    {
+      "name": "wit_ConfidentialTokenEK",
+      "arguments": [
+      ],
+      "result type": {
+        "type-name": "Bytes",
+        "length": 32
+      }
+    },
+    {
+      "name": "wit_PlaintextBalance",
+      "arguments": [
+        {
+          "name": "ct",
+          "type": {
+            "type-name": "Struct",
+            "name": "Ciphertext",
+            "elements": [
+              {
+                "name": "c1",
+                "type": {
+                  "type-name": "JubjubPoint"
+                }
+              },
+              {
+                "name": "c2",
+                "type": {
+                  "type-name": "JubjubPoint"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "result type": {
+        "type-name": "Uint",
+        "maxval": 452312848583266388373324160190187140051835877600158453279131187530910662655
+      }
+    },
+    {
+      "name": "wit_RandomnessSeed",
+      "arguments": [
+      ],
+      "result type": {
+        "type-name": "Bytes",
+        "length": 32
+      }
+    },
+    {
+      "name": "wit_MinterSK",
+      "arguments": [
+      ],
+      "result type": {
+        "type-name": "Bytes",
+        "length": 32
+      }
+    }
+  ],
+  "contracts": [
+  ],
+  "ledger": [
+    {
+      "name": "_balances",
+      "index": 0,
+      "exported": true,
+      "storage": "Map",
+      "key": {
+        "type-name": "Bytes",
+        "length": 32
+      },
+      "value": {
+        "type-name": "Struct",
+        "name": "Ciphertext",
+        "elements": [
+          {
+            "name": "c1",
+            "type": {
+              "type-name": "JubjubPoint"
+            }
+          },
+          {
+            "name": "c2",
+            "type": {
+              "type-name": "JubjubPoint"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "_pending",
+      "index": 1,
+      "exported": true,
+      "storage": "Map",
+      "key": {
+        "type-name": "Bytes",
+        "length": 32
+      },
+      "value": {
+        "type-name": "Struct",
+        "name": "Ciphertext",
+        "elements": [
+          {
+            "name": "c1",
+            "type": {
+              "type-name": "JubjubPoint"
+            }
+          },
+          {
+            "name": "c2",
+            "type": {
+              "type-name": "JubjubPoint"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "_encryptionKeys",
+      "index": 2,
+      "exported": true,
+      "storage": "Map",
+      "key": {
+        "type-name": "Bytes",
+        "length": 32
+      },
+      "value": {
+        "type-name": "JubjubPoint"
+      }
+    },
+    {
+      "name": "_memos",
+      "index": 3,
+      "exported": true,
+      "storage": "Map",
+      "key": {
+        "type-name": "Bytes",
+        "length": 32
+      },
+      "value": {
+        "type-name": "List",
+        "type": {
+          "type-name": "Struct",
+          "name": "Ciphertext",
+          "elements": [
+            {
+              "name": "ephemeralPk",
+              "type": {
+                "type-name": "JubjubPoint"
+              }
+            },
+            {
+              "name": "ct",
+              "type": {
+                "type-name": "Field"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "_escrow",
+      "index": 4,
+      "exported": true,
+      "storage": "Map",
+      "key": {
+        "type-name": "Bytes",
+        "length": 32
+      },
+      "value": {
+        "type-name": "Map",
+        "key": {
+          "type-name": "Bytes",
+          "length": 32
+        },
+        "value": {
+          "type-name": "Struct",
+          "name": "EscrowEntry",
+          "elements": [
+            {
+              "name": "spenderCt",
+              "type": {
+                "type-name": "Struct",
+                "name": "Ciphertext",
+                "elements": [
+                  {
+                    "name": "c1",
+                    "type": {
+                      "type-name": "JubjubPoint"
+                    }
+                  },
+                  {
+                    "name": "c2",
+                    "type": {
+                      "type-name": "JubjubPoint"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "name": "ownerCt",
+              "type": {
+                "type-name": "Struct",
+                "name": "Ciphertext",
+                "elements": [
+                  {
+                    "name": "c1",
+                    "type": {
+                      "type-name": "JubjubPoint"
+                    }
+                  },
+                  {
+                    "name": "c2",
+                    "type": {
+                      "type-name": "JubjubPoint"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "name": "ownerMemo",
+              "type": {
+                "type-name": "Struct",
+                "name": "Ciphertext",
+                "elements": [
+                  {
+                    "name": "ephemeralPk",
+                    "type": {
+                      "type-name": "JubjubPoint"
+                    }
+                  },
+                  {
+                    "name": "ct",
+                    "type": {
+                      "type-name": "Field"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "_escrowSpendEpochs",
+      "index": 5,
+      "exported": false,
+      "storage": "Map",
+      "key": {
+        "type-name": "Bytes",
+        "length": 32
+      },
+      "value": {
+        "type-name": "Map",
+        "key": {
+          "type-name": "Bytes",
+          "length": 32
+        },
+        "value": {
+          "type-name": "Counter"
+        }
+      }
+    },
+    {
+      "name": "_creditEpochs",
+      "index": 6,
+      "exported": true,
+      "storage": "Map",
+      "key": {
+        "type-name": "Bytes",
+        "length": 32
+      },
+      "value": {
+        "type-name": "Counter"
+      }
+    },
+    {
+      "name": "_isInitialized",
+      "index": 7,
+      "exported": false,
+      "storage": "Cell",
+      "type": {
+        "type-name": "Boolean"
+      }
+    },
+    {
+      "name": "_name",
+      "index": 8,
+      "exported": true,
+      "storage": "Cell",
+      "type": {
+        "type-name": "Opaque",
+        "tsType": "string"
+      }
+    },
+    {
+      "name": "_symbol",
+      "index": 9,
+      "exported": true,
+      "storage": "Cell",
+      "type": {
+        "type-name": "Opaque",
+        "tsType": "string"
+      }
+    },
+    {
+      "name": "_decimals",
+      "index": 10,
+      "exported": true,
+      "storage": "Cell",
+      "type": {
+        "type-name": "Uint",
+        "maxval": 255
+      }
+    },
+    {
+      "name": "minter",
+      "index": 11,
+      "exported": true,
+      "storage": "Cell",
+      "type": {
+        "type-name": "Bytes",
+        "length": 32
+      }
+    }
+  ]
+}

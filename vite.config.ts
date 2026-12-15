@@ -1,9 +1,12 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { extname, resolve } from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { resolve } from "node:path";
 
-import type { Plugin } from "vite";
+import type { Plugin, PreviewServer, ViteDevServer } from "vite";
 import wasm from "vite-plugin-wasm";
 import { defineConfig } from "vitest/config";
+
+import { checkManagedDir, ZK_DIRS, type ZkContract, zkAssetsMiddleware } from "./scripts/zk-assets.ts";
 
 const PORT = 10600;
 
@@ -17,40 +20,44 @@ const ISOLATION_HEADERS = {
   "Cross-Origin-Embedder-Policy": "require-corp",
 };
 
-/** Each contract's compiler output served at `/zk/<name>/`: what `FetchZkConfigProvider` reads. */
-const ZK_CONTRACTS: Record<string, string> = {
-  counter: "contracts/counter/managed",
+/**
+ * The CFT's compiler output: 349 MB, prover keys up to 180.4 MB, so it is served from where it was compiled and never
+ * copied. `CFT_MANAGED_DIR` names that directory.
+ */
+const CFT_MANAGED_DIR = resolve(process.env["CFT_MANAGED_DIR"] ?? `${process.env["HOME"] ?? ""}/todo/Umbra/experiments/00078-passport-dapp/cft-client/contract/managed`);
+
+const runtimeVersion = (JSON.parse(readFileSync(resolve("node_modules/@midnight-ntwrk/compact-runtime/package.json"), "utf8")) as { version: string }).version;
+
+/** The counter's compiler output, in the repository, served and copied into the build. */
+const COUNTER: ZkContract = { name: "counter", dir: resolve("contracts/counter/managed") };
+
+const cftContract = async (): Promise<ZkContract> => {
+  const check = await checkManagedDir(CFT_MANAGED_DIR, resolve("contracts/cft/managed/contract/index.js"), runtimeVersion);
+  if (check.ok) return { name: "cft", dir: CFT_MANAGED_DIR };
+  console.warn(`zk-assets: the CFT's keys are not served: ${check.reason}; set CFT_MANAGED_DIR to its compiled contract directory`);
+  return { name: "cft", dir: CFT_MANAGED_DIR, unavailable: `${check.reason}; set CFT_MANAGED_DIR` };
 };
-const ZK_DIRS = ["compiler", "keys", "zkir"];
 
-const zkFiles = (): { url: string; path: string }[] =>
-  Object.entries(ZK_CONTRACTS).flatMap(([name, dir]) =>
-    ZK_DIRS.flatMap((sub) =>
-      readdirSync(resolve(dir, sub))
-        .filter((file) => statSync(resolve(dir, sub, file)).isFile())
-        .map((file) => ({ url: `/zk/${name}/${sub}/${file}`, path: resolve(dir, sub, file) })),
-    ),
-  );
-
-const CONTENT_TYPES: Record<string, string> = { ".json": "application/json" };
-
-/** Serves the contracts' keys, ZKIR and manifests in development and copies them into the build. */
-const zkAssets = (): Plugin => ({
-  name: "zk-assets",
-  configureServer(server) {
-    server.middlewares.use((req, res, next) => {
-      const path = (req.url ?? "").split("?")[0];
-      const file = zkFiles().find((f) => f.url === path);
-      if (file === undefined) return next();
-      for (const [name, value] of Object.entries(ISOLATION_HEADERS)) res.setHeader(name, value);
-      res.setHeader("Content-Type", CONTENT_TYPES[extname(file.path)] ?? "application/octet-stream");
-      res.end(readFileSync(file.path));
-    });
-  },
-  generateBundle() {
-    for (const file of zkFiles()) this.emitFile({ type: "asset", fileName: file.url.slice(1), source: readFileSync(file.path) });
-  },
-});
+/** Serves the contracts' keys, ZKIR and manifests in dev and preview; copies only the counter's into the build. */
+const zkAssets = (): Plugin => {
+  const middleware = cftContract().then((cft) => zkAssetsMiddleware([COUNTER, cft], { ...ISOLATION_HEADERS, "Cross-Origin-Resource-Policy": "same-origin" }));
+  const use = (server: ViteDevServer | PreviewServer): void => {
+    server.middlewares.use((req: IncomingMessage, res: ServerResponse, next: () => void) => void middleware.then((m) => m(req, res, next)));
+  };
+  return {
+    name: "zk-assets",
+    configureServer: use,
+    configurePreviewServer: use,
+    generateBundle() {
+      for (const sub of ZK_DIRS) {
+        for (const file of readdirSync(resolve(COUNTER.dir, sub))) {
+          const path = resolve(COUNTER.dir, sub, file);
+          if (statSync(path).isFile()) this.emitFile({ type: "asset", fileName: `zk/counter/${sub}/${file}`, source: readFileSync(path) });
+        }
+      }
+    },
+  };
+};
 
 export default defineConfig({
   plugins: [wasm(), zkAssets()],

@@ -9,8 +9,14 @@
 //      password; a deploy fetches the counter's keys from the page's origin, builds and "proves" the deploy, and
 //      hands it to the stand-in's balanceUnsealedTransaction, which refuses it: the page must show that refusal's
 //      code and reason.
+//   4. Then the stand-in carries transactions through: it balances as the wallet does (its own intent at the lowest
+//      free segment, bound; done here in Node) and submits to a chain played here with the tests' route mock, which
+//      also answers the page's UmbraDB requests. The CFT panel deploys, then registers A, which the stand-in checks
+//      and "proves" (empty proof) after asking the page for the circuit's ZKIR and keys, fetched from /zk/cft/. The
+//      page goes on as far as the stand-in carries it: register B, mint, sweep, transfer, publishMetadata and its
+//      event read back.
 //
-//   CHROME=/path/to/chrome node scripts/check-browser.mjs [--dev]      --dev: the dev server instead of the build
+//   CHROME=/path/to/chrome npm run check:browser [-- --dev]      --dev: the dev server instead of the build
 //
 // Prints one JSON report; exits non-zero when a check fails.
 
@@ -20,9 +26,14 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { LedgerParameters } from "@midnight-ntwrk/midnight-js-protocol/v9";
 import { ZswapSecretKeys } from "@midnightntwrk/ledger-v9";
 import { ShieldedAddress, ShieldedCoinPublicKey, ShieldedEncryptionPublicKey } from "@midnightntwrk/wallet-sdk-address-format";
 import puppeteer from "puppeteer-core";
+
+import { MockUmbraDB } from "../test/mock-umbradb.ts";
+import { balanceLikeTheWallet, finalTransaction } from "../test/stand-in-wallet.ts";
+import { TestChain } from "../test/test-chain.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PAGE = "http://127.0.0.1:10600";
@@ -33,7 +44,19 @@ const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/M
 const PASSWORD = "Headless-Check-Store-71";
 const STEP_TIMEOUT_MS = 120_000;
 
-const report = { server: process.argv.includes("--dev") ? "vite (dev)" : "vite preview (dist)", checks: [], pageRequests: [], walletCalls: [], keyRequests: [], umbradbRequests: [], consoleErrors: [], deployLog: undefined };
+const report = {
+  server: process.argv.includes("--dev") ? "vite (dev)" : "vite preview (dist)",
+  checks: [],
+  pageRequests: [],
+  walletCalls: [],
+  keyRequests: [],
+  umbradbRequests: [],
+  consoleErrors: [],
+  deployLog: undefined,
+  cftSteps: [],
+  cftAsks: [],
+  cftLog: [],
+};
 const check = (name, pass, detail) => report.checks.push({ name, pass, ...(detail === undefined ? {} : { detail }) });
 
 const keys = ZswapSecretKeys.fromSeed(new Uint8Array(32).fill(9));
@@ -49,6 +72,7 @@ const addresses = {
 const injectWallets = (shielded) => {
   const calls = [];
   window.__standInCalls = calls;
+  window.__standInAsks = [];
   const refuse = (code, reason) => Object.assign(new Error(reason), { type: "DAppConnectorAPIError", code, reason });
   const connected = (networkId) => {
     const method = (name, answer) => async (...args) => {
@@ -57,20 +81,37 @@ const injectWallets = (shielded) => {
     };
     return {
       getShieldedAddresses: method("getShieldedAddresses", () => shielded),
-      getProvingProvider: method("getProvingProvider", () => ({
-        check: async () => {
-          throw refuse("InternalError", "the headless stand-in does not prove");
-        },
-        prove: async () => {
-          throw refuse("InternalError", "the headless stand-in does not prove");
-        },
-      })),
-      balanceUnsealedTransaction: method("balanceUnsealedTransaction", (tx) => {
-        window.__standInDeploy = { length: tx.length, head: tx.slice(0, 64) };
-        throw refuse("Rejected", "the headless stand-in stops before balancing");
+      getProvingProvider: method("getProvingProvider", (keyMaterial) => {
+        const carry = () => window.__standInMode === "carry";
+        const ask = async (call, location) => {
+          const started = performance.now();
+          const bytes = await keyMaterial[call](location);
+          window.__standInAsks.push({ call, circuit: /\/(\w+)\?vk=/.exec(location)?.[1], bytes: bytes.byteLength, ms: Math.round(performance.now() - started) });
+          if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw refuse("InternalError", `no ${call} for ${location}`);
+        };
+        return {
+          check: async (preimage, location) => {
+            calls.push({ method: "check", args: [location] });
+            if (!carry()) throw refuse("InternalError", "the headless stand-in does not prove");
+            await ask("getZKIR", location);
+            return Array.from({ length: preimage.length }, () => undefined);
+          },
+          prove: async (preimage, location) => {
+            calls.push({ method: "prove", args: [location] });
+            if (!carry()) throw refuse("InternalError", "the headless stand-in does not prove");
+            for (const call of ["getProverKey", "getVerifierKey", "getZKIR"]) await ask(call, location);
+            return new Uint8Array([...new TextEncoder().encode("midnight:proof[v5]:"), 0]);
+          },
+        };
       }),
-      submitTransaction: method("submitTransaction", () => {
-        throw refuse("Rejected", "the headless stand-in submits nothing");
+      balanceUnsealedTransaction: method("balanceUnsealedTransaction", async (tx) => {
+        window.__standInDeploy = { length: tx.length, head: tx.slice(0, 64) };
+        if (window.__standInMode !== "carry") throw refuse("Rejected", "the headless stand-in stops before balancing");
+        return { tx: await window.__standInBalance(tx) };
+      }),
+      submitTransaction: method("submitTransaction", async (tx) => {
+        if (window.__standInMode !== "carry") throw refuse("Rejected", "the headless stand-in submits nothing");
+        await window.__standInSubmit(tx);
       }),
       getConfiguration: method("getConfiguration", () => ({
         indexerUri: "https://indexer.example.org/api/v4/graphql",
@@ -97,12 +138,9 @@ const injectWallets = (shielded) => {
   };
 };
 
-const head = () => ({
-  height: "100",
-  hash: `0x${"ab".repeat(32)}`,
-  blockTime: "2026-12-15T00:00:00.000Z",
-  protocolVersion: 2_001_100,
-});
+/** The chain the stand-in submits to, and the UmbraDB the page reads: the tests' route mock. */
+const db = new MockUmbraDB(LedgerParameters.initialParameters().serialize(), 100);
+const chain = new TestChain(db);
 
 const waitForServer = async (url, deadline) => {
   for (;;) {
@@ -139,8 +177,7 @@ try {
       report.umbradbRequests.push(`${request.method()} ${url.pathname}${url.search}`);
       const cors = { "Access-Control-Allow-Origin": PAGE, "Content-Type": "application/json" };
       if (request.method() === "OPTIONS") return request.respond({ status: 204, headers: { ...cors, "Access-Control-Allow-Methods": "GET", "Access-Control-Allow-Headers": "*" } });
-      if (url.pathname === "/mod-chain/v1/head") return request.respond({ status: 200, headers: cors, body: JSON.stringify(head()) });
-      return request.respond({ status: 404, headers: cors, body: JSON.stringify({ error: { code: "not-found", message: "not in the headless check" } }) });
+      return void db.fetch(url.href).then(async (answer) => request.respond({ status: answer.status, headers: cors, body: await answer.text() }));
     }
     if (url.origin === WALLET_ORIGIN) {
       return request.respond({
@@ -157,6 +194,8 @@ try {
     }
     return request.continue();
   });
+  await page.exposeFunction("__standInBalance", async (hex) => (await balanceLikeTheWallet(NETWORK, hex)).tx);
+  await page.exposeFunction("__standInSubmit", (hex) => chain.submit(finalTransaction(hex)));
   await page.evaluateOnNewDocument(injectWallets, addresses);
 
   await page.goto(PAGE, { waitUntil: "load" });
@@ -190,6 +229,56 @@ try {
   check("the page shows the connector error's code and reason", /Rejected: the headless stand-in stops before balancing/.test(report.deployLog));
   check("the counter's verifier keys came from the page's origin", ["increment", "decrement", "reset"].every((c) => report.keyRequests.includes(`/zk/counter/keys/${c}.verifier`)), report.keyRequests);
   check("the page never asked the wallet for its configuration", !report.walletCalls.some((c) => c.method === "getConfiguration"));
+
+  // ── the CFT, carried by the stand-in ─────────────────────────────────────────────────────────────────────────
+  const errorsBefore = report.consoleErrors.length;
+  await page.evaluate(() => {
+    window.__standInMode = "carry";
+  });
+  /** Clicks a button and waits for its step's last log line; gives the line. */
+  const step = async (button, name) => {
+    await page.click(button);
+    await page.waitForFunction(
+      (n) => [...document.querySelectorAll(".log li")].some((li) => (li.dataset.status === "done" || li.dataset.status === "failed") && li.textContent.includes(`${n} (`)),
+      { timeout: STEP_TIMEOUT_MS },
+      name,
+    );
+    const line = await page.$$eval(
+      ".log li",
+      (items, n) => items.find((li) => (li.dataset.status === "done" || li.dataset.status === "failed") && li.textContent.includes(`${n} (`))?.textContent ?? "",
+      name,
+    );
+    const done = !/\bfailed\b/.test(line.split(name)[0] ?? "");
+    report.cftSteps.push({ name, done, line: line.replace(/\s+/g, " ").slice(0, 600) });
+    return done;
+  };
+  const steps = [
+    ["#cft-deploy", "deploy CFT"],
+    ["#cft-register-a", "call register A"],
+    ["#cft-register-b", "call register B"],
+    ["#cft-mint-a", "call mint to A"],
+    ["#cft-sweep-a", "call sweep A"],
+    ["#cft-transfer-ab", "call transfer A → B"],
+    ["#cft-publish", "call publishMetadata"],
+  ];
+  for (const [button, name] of steps) if (!(await step(button, name))) break;
+  report.cftAsks = await page.evaluate(() => window.__standInAsks);
+  report.cftLog = await page.$$eval(".log li", (items) => items.map((li) => li.textContent.replace(/\s+/g, " ")).filter((t) => /proof of|key material|CFT|call /.test(t)).reverse());
+  const walletCalls = await page.evaluate(() => window.__standInCalls);
+  const deployed = report.cftSteps[0];
+  check("CFT: the deploy reached balanceUnsealedTransaction and completed on the played chain", deployed?.done === true && /address [0-9a-f]{64}/.test(deployed.line), deployed);
+  check(
+    "CFT: register A reached the stand-in's check and prove",
+    walletCalls.some((c) => c.method === "check" && /\/register\?vk=/.test(c.args[0])) && walletCalls.some((c) => c.method === "prove" && /\/register\?vk=/.test(c.args[0])),
+  );
+  const registerAsks = report.cftAsks.filter((a) => a.circuit === "register");
+  check(
+    "CFT: register's key material came from /zk/cft/ (ZKIR, the 12.3 MB prover key, the verifier key)",
+    report.keyRequests.includes("/zk/cft/keys/register.prover") && registerAsks.some((a) => a.call === "getProverKey" && a.bytes === 12_327_551),
+    registerAsks,
+  );
+  check(`CFT: steps completed (${report.cftSteps.filter((s) => s.done).length} of ${steps.length})`, report.cftSteps.length === steps.length && report.cftSteps.every((s) => s.done), report.cftSteps.map((s) => `${s.name}: ${s.done ? "done" : "failed"}`));
+  check("CFT: no console error through the CFT steps", report.consoleErrors.length === errorsBefore, report.consoleErrors.slice(errorsBefore));
 } catch (error) {
   check("the run itself", false, error instanceof Error ? error.stack : String(error));
 } finally {

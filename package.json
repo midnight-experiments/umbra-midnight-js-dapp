@@ -17,7 +17,7 @@
     "test": "vitest run",
     "shim:check": "node scripts/check-shim.mjs",
     "compile:counter": "compact compile +0.36.1 contracts/counter/counter.compact contracts/counter/managed",
-    "check:browser": "node scripts/check-browser.mjs",
+    "check:browser": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/check-browser.mjs",
     "provider:smoke": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/provider-smoke.ts"
   },
   "dependencies": {
@@ -30,6 +30,7 @@
     "@midnight-ntwrk/midnight-js-types": "5.0.1",
     "@midnight-ntwrk/midnight-js-utils": "5.0.1",
     "@midnightntwrk/dapp-connector-api": "4.1.0",
+    "@noble/hashes": "2.5.0",
     "buffer": "6.0.3",
     "events": "3.3.0",
     "rxjs": "7.8.2"
