@@ -10,9 +10,10 @@ import { validatePassword } from "@midnight-ntwrk/midnight-js-utils";
 import { installShim } from "./connector-shim/shim.js";
 import { ConnectorErrorLog, recordingConnectedAPI } from "./connector-errors.js";
 import { disconnectedText, watchDisconnection } from "./disconnection.js";
-import { openSession, type Session } from "./providers.js";
+import { openSession, type Session, type SessionEvent } from "./providers.js";
 import { loadSettings, saveSettings, type Settings } from "./settings.js";
 import { counterPanel } from "./ui/counter-panel.js";
+import { describeCall, describeSessionEvent } from "./ui/describe.js";
 import { actionButton, h } from "./ui/dom.js";
 import type { ContractPanel } from "./ui/panel.js";
 import { StepLog } from "./ui/step-log.js";
@@ -26,7 +27,7 @@ if (app === null) throw new Error("the page has no #app element");
 
 const connectorLog = new ConnectorErrorLog();
 const log = new StepLog(connectorLog);
-connectorLog.onCall(({ method, ms, failed }) => log.add(failed ? "failed" : "info", `wallet ${method} ${failed ? "failed" : "answered"} in ${Math.round(ms)} ms`));
+connectorLog.onCall((call) => log.add(call.failed ? "failed" : "info", describeCall(call)));
 
 const settings: Settings = loadSettings(localStorage);
 
@@ -118,10 +119,7 @@ const connect = async (wallet: WalletEntry): Promise<void> => {
       umbradbUrl: settings.umbradbUrl,
       networkId: settings.networkId,
       password: password as string,
-      onEvent: (event) =>
-        event.kind === "submitted"
-          ? log.add("info", `transaction ${event.txId} submitted by the wallet in ${Math.round(event.ms)} ms`)
-          : log.add("info", `transaction ${event.txHash} in block ${event.height} on UmbraDB (${event.status}), waited ${Math.round(event.ms)} ms`),
+      onEvent: (event: SessionEvent) => log.add("error" in event ? "failed" : "info", describeSessionEvent(event)),
     }),
   );
   if (opened === undefined) {
