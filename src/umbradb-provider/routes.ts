@@ -1,0 +1,427 @@
+// Every UmbraDB route the provider reads, and the shape of every answer it uses. Nothing else in the provider knows a
+// path, a parameter name or a field of an answer: a change on the server side is a change to this file only.
+//
+// Conventions of the routes: byte values are lowercase `0x` hex; heights are decimal strings; indexes, sizes and
+// protocol versions are JSON numbers; every answer names the committed height it was read at (`height`); a refusal is
+// `{ "error": { "code", "message" } }` with an HTTP status.
+
+import type { ContractEventAddress, ContractEventType } from "@midnight-ntwrk/midnight-js-types";
+
+import { UmbraDBProviderError, UmbraDBRouteError } from "./errors.js";
+import { fromWireHex, hexToBytes, toWire32 } from "./hex.js";
+
+export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** Hashes in these types are hex without `0x`; bytes are decoded. */
+export type Head = { readonly height: number; readonly hash: string; readonly protocolVersion: number };
+
+export type Block = Head & { readonly blockTime: string };
+
+export type Outcome = "success" | "partial" | "failure";
+
+export type TransactionRow = {
+  readonly height: number;
+  readonly txIndex: number;
+  readonly blockHash: string;
+  readonly blockTime: string;
+  readonly protocolVersion: number;
+  readonly outcome: Outcome;
+  /** Each segment's result, segment 0 first; null where the server does not record segment results. */
+  readonly segments: readonly { readonly segment: number; readonly success: boolean }[] | null;
+};
+
+export type TransactionAnswer = { readonly readHeight: number; readonly rows: readonly TransactionRow[] };
+
+export type StateAnswer = {
+  readonly readHeight: number;
+  /** The block the state was asked at. */
+  readonly block: Head;
+  /** The state after the last block at or below the asked one that touched the contract. */
+  readonly state: {
+    readonly height: number;
+    readonly protocolVersion: number;
+    /** The hash of the block at `height`, when the server gives it. */
+    readonly hash: string | undefined;
+    readonly bytes: Uint8Array;
+  };
+  readonly parameters: Uint8Array;
+};
+
+export type Deploy = {
+  readonly height: number;
+  readonly blockHash: string;
+  readonly txIndex: number;
+  readonly txHash: string;
+  readonly outcome: Outcome;
+};
+
+/** An event's fields, named and typed as midnight-js's `ContractEvent` names them; a null `Maybe` is absent. */
+export type EventFields = Readonly<Record<string, string | ContractEventAddress | undefined>>;
+
+export type EventRow = {
+  readonly height: number;
+  readonly txIndex: number;
+  readonly logIndex: number;
+  readonly protocolVersion: number;
+  readonly version: number;
+  readonly eventType: ContractEventType;
+  /** Null when the server could not decode the event's data; `fieldsError` then says why. */
+  readonly fields: EventFields | null;
+  readonly fieldsError: string | undefined;
+  readonly data: string;
+};
+
+export type EventsAnswer = {
+  readonly readHeight: number;
+  readonly events: readonly EventRow[];
+  readonly nextCursor: string | null;
+};
+
+export type EventsRequest =
+  | {
+      readonly address: string;
+      readonly types: readonly ContractEventType[] | undefined;
+      readonly fromHeight: number | undefined;
+      readonly toHeight: number | undefined;
+      readonly limit: number;
+    }
+  | { readonly address: string; readonly cursor: string; readonly limit: number };
+
+/** The most events one request of the events route may ask for. */
+export const EVENTS_ROUTE_LIMIT = 1000;
+
+export const EVENT_TYPES: readonly ContractEventType[] = [
+  "ShieldedSpend",
+  "ShieldedReceive",
+  "ShieldedMint",
+  "ShieldedBurn",
+  "UnshieldedSpend",
+  "UnshieldedReceive",
+  "UnshieldedMint",
+  "UnshieldedBurn",
+  "Paused",
+  "Unpaused",
+  "Misc",
+];
+
+// Each event type's fields: the server's name, midnight-js's name, and the field's kind.
+type FieldKind = "bytes" | "maybe-bytes" | "uint" | "maybe-uint" | "either";
+const EVENT_FIELDS: Readonly<Record<ContractEventType, readonly (readonly [string, string, FieldKind])[]>> = {
+  ShieldedSpend: [["nullifier", "nullifier", "bytes"]],
+  ShieldedReceive: [
+    ["commitment", "commitment", "bytes"],
+    ["ciphertext", "ciphertext", "maybe-bytes"],
+    ["contractAddress", "receivingContractAddress", "maybe-bytes"],
+  ],
+  ShieldedMint: [
+    ["commitment", "commitment", "bytes"],
+    ["domainSep", "domainSep", "bytes"],
+    ["amount", "amount", "maybe-uint"],
+  ],
+  ShieldedBurn: [
+    ["nullifier", "nullifier", "bytes"],
+    ["amount", "amount", "maybe-uint"],
+  ],
+  UnshieldedSpend: [
+    ["sender", "sender", "either"],
+    ["domainSep", "domainSep", "bytes"],
+    ["tokenType", "tokenType", "bytes"],
+    ["amount", "amount", "uint"],
+  ],
+  UnshieldedReceive: [
+    ["recipient", "recipient", "either"],
+    ["domainSep", "domainSep", "bytes"],
+    ["tokenType", "tokenType", "bytes"],
+    ["amount", "amount", "uint"],
+  ],
+  UnshieldedMint: [
+    ["domainSep", "domainSep", "bytes"],
+    ["tokenType", "tokenType", "bytes"],
+    ["amount", "amount", "uint"],
+  ],
+  UnshieldedBurn: [
+    ["sender", "sender", "either"],
+    ["tokenType", "tokenType", "bytes"],
+    ["amount", "amount", "uint"],
+  ],
+  Paused: [],
+  Unpaused: [],
+  Misc: [
+    ["name", "name", "bytes"],
+    ["payload", "payload", "bytes"],
+  ],
+};
+
+const STATE = "GET /mod-contracts/v1/state";
+const DEPLOY = "GET /mod-contracts/v1/deploy";
+const EVENTS = "GET /mod-contracts/v1/events";
+const HEAD = "GET /mod-chain/v1/head";
+const BLOCK = "GET /mod-chain/v1/block";
+const TRANSACTION = "GET /mod-chain/v1/transaction";
+
+type Json = Record<string, unknown>;
+
+const shapeError = (route: string, field: string, value: unknown): UmbraDBProviderError =>
+  new UmbraDBProviderError(`${route} answered ${field} as ${JSON.stringify(value)}, which the provider cannot read`);
+
+const obj = (route: string, field: string, value: unknown): Json => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw shapeError(route, field, value);
+  return value as Json;
+};
+
+const height = (route: string, field: string, value: unknown): number => {
+  const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(n)) throw shapeError(route, field, value);
+  return n;
+};
+
+const int = (route: string, field: string, value: unknown): number => {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw shapeError(route, field, value);
+  return value;
+};
+
+const str = (route: string, field: string, value: unknown): string => {
+  if (typeof value !== "string") throw shapeError(route, field, value);
+  return value;
+};
+
+const hex = (route: string, field: string, value: unknown): string => {
+  try {
+    return fromWireHex(value, `${route}'s ${field}`);
+  } catch {
+    throw shapeError(route, field, value);
+  }
+};
+
+const outcome = (route: string, field: string, value: unknown): Outcome => {
+  if (value === "success" || value === "partial" || value === "failure") return value;
+  throw shapeError(route, field, value);
+};
+
+const head = (route: string, field: string, value: unknown): Head => {
+  const o = obj(route, field, value);
+  return {
+    height: height(route, `${field}.height`, o["height"]),
+    hash: hex(route, `${field}.hash`, o["hash"]),
+    protocolVersion: int(route, `${field}.protocolVersion`, o["protocolVersion"]),
+  };
+};
+
+const segments = (route: string, value: unknown): TransactionRow["segments"] => {
+  if (value === null) return null;
+  if (!Array.isArray(value)) throw shapeError(route, "segments", value);
+  return value.map((s, i) => {
+    const o = obj(route, `segments[${i}]`, s);
+    const success = o["success"];
+    if (typeof success !== "boolean") throw shapeError(route, `segments[${i}].success`, success);
+    return { segment: int(route, `segments[${i}].segment`, o["segment"]), success };
+  });
+};
+
+const eventField = (route: string, field: string, kind: FieldKind, value: unknown): string | ContractEventAddress | undefined => {
+  switch (kind) {
+    case "bytes":
+      return hex(route, field, value);
+    case "maybe-bytes":
+      return value === null ? undefined : hex(route, field, value);
+    case "uint":
+      if (typeof value !== "string" || !/^\d+$/.test(value)) throw shapeError(route, field, value);
+      return value;
+    case "maybe-uint":
+      if (value === null) return undefined;
+      if (typeof value !== "string" || !/^\d+$/.test(value)) throw shapeError(route, field, value);
+      return value;
+    case "either": {
+      const o = obj(route, field, value);
+      const k = o["kind"];
+      if (k !== "user" && k !== "contract") throw shapeError(route, `${field}.kind`, k);
+      return { kind: k, value: hex(route, `${field}.value`, o["value"]) };
+    }
+  }
+};
+
+const eventRow = (route: string, value: unknown, i: number): EventRow => {
+  const o = obj(route, `events[${i}]`, value);
+  const eventType = o["eventType"];
+  if (typeof eventType !== "string" || !EVENT_TYPES.includes(eventType as ContractEventType)) {
+    throw shapeError(route, `events[${i}].eventType`, eventType);
+  }
+  const type = eventType as ContractEventType;
+  let fields: EventFields | null = null;
+  if (o["fields"] !== null) {
+    const raw = obj(route, `events[${i}].fields`, o["fields"]);
+    const mapped: Record<string, string | ContractEventAddress | undefined> = {};
+    for (const [wire, name, kind] of EVENT_FIELDS[type]) {
+      mapped[name] = eventField(route, `events[${i}].fields.${wire}`, kind, raw[wire]);
+    }
+    fields = mapped;
+  }
+  const fieldsError = o["fieldsError"];
+  return {
+    height: height(route, `events[${i}].height`, o["height"]),
+    txIndex: int(route, `events[${i}].txIndex`, o["txIndex"]),
+    logIndex: int(route, `events[${i}].logIndex`, o["logIndex"]),
+    protocolVersion: int(route, `events[${i}].protocolVersion`, o["protocolVersion"]),
+    version: int(route, `events[${i}].version`, o["version"]),
+    eventType: type,
+    fields,
+    fieldsError: typeof fieldsError === "string" ? fieldsError : undefined,
+    data: hex(route, `events[${i}].data`, o["data"]),
+  };
+};
+
+/** An answer that is not an error, or the refusal the server gave. */
+type Answer = { readonly ok: true; readonly body: Json } | { readonly ok: false; readonly error: UmbraDBRouteError };
+
+export class Routes {
+  readonly #base: string;
+  readonly #fetch: Fetch;
+
+  constructor(url: string, fetchImpl: Fetch) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new UmbraDBProviderError(`url ${JSON.stringify(url)} is not a URL`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new UmbraDBProviderError(`url must be http or https, got ${parsed.protocol}`);
+    }
+    this.#base = parsed.href.replace(/\/+$/, "");
+    this.#fetch = fetchImpl;
+  }
+
+  async #get(route: string, path: string, query: Record<string, string | undefined>): Promise<Answer> {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) if (v !== undefined) params.set(k, v);
+    const search = params.size === 0 ? "" : `?${params.toString()}`;
+    const response = await this.#fetch(`${this.#base}${path}${search}`, { headers: { accept: "application/json" } });
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = undefined;
+    }
+    if (response.ok) return { ok: true, body: obj(route, "its body", body) };
+    const error = typeof body === "object" && body !== null ? (body as Json)["error"] : undefined;
+    const detail = typeof error === "object" && error !== null ? (error as Json) : {};
+    const code = typeof detail["code"] === "string" ? detail["code"] : undefined;
+    const message = typeof detail["message"] === "string" ? detail["message"] : response.statusText || "no message";
+    return { ok: false, error: new UmbraDBRouteError(route, response.status, code, message) };
+  }
+
+  /** The latest stored block; null before the server has committed any. */
+  async head(): Promise<Head | null> {
+    const answer = await this.#get(HEAD, "/mod-chain/v1/head", {});
+    if (!answer.ok) {
+      if (answer.error.status === 503) return null;
+      throw answer.error;
+    }
+    return head(HEAD, "the head", answer.body);
+  }
+
+  /** A block by height or by hash; null when the server has no such block (yet). */
+  async block(by: { readonly height: number } | { readonly hash: string }): Promise<Block | null> {
+    const query = "height" in by ? { height: String(by.height) } : { hash: toWire32(by.hash, "blockHash") };
+    const answer = await this.#get(BLOCK, "/mod-chain/v1/block", query);
+    if (!answer.ok) {
+      if (answer.error.status === 404 || answer.error.code === "height-ahead") return null;
+      throw answer.error;
+    }
+    const b = obj(BLOCK, "block", answer.body["block"]);
+    return { ...head(BLOCK, "block", b), blockTime: str(BLOCK, "block.blockTime", b["blockTime"]) };
+  }
+
+  /** Every stored transaction with this hash, lowest height first; empty while none is stored. */
+  async transaction(hash: string): Promise<TransactionAnswer> {
+    const answer = await this.#get(TRANSACTION, "/mod-chain/v1/transaction", { hash: toWire32(hash, "transaction hash") });
+    if (!answer.ok) throw answer.error;
+    const rows = answer.body["transactions"];
+    if (!Array.isArray(rows)) throw shapeError(TRANSACTION, "transactions", rows);
+    return {
+      readHeight: height(TRANSACTION, "height", answer.body["height"]),
+      rows: rows.map((r, i) => {
+        const o = obj(TRANSACTION, `transactions[${i}]`, r);
+        return {
+          height: height(TRANSACTION, `transactions[${i}].height`, o["height"]),
+          txIndex: int(TRANSACTION, `transactions[${i}].txIndex`, o["txIndex"]),
+          blockHash: hex(TRANSACTION, `transactions[${i}].blockHash`, o["blockHash"]),
+          blockTime: str(TRANSACTION, `transactions[${i}].blockTime`, o["blockTime"]),
+          protocolVersion: int(TRANSACTION, `transactions[${i}].protocolVersion`, o["protocolVersion"]),
+          outcome: outcome(TRANSACTION, `transactions[${i}].outcome`, o["outcome"]),
+          segments: segments(TRANSACTION, o["segments"]),
+        };
+      }),
+    };
+  }
+
+  /**
+   * A contract's state at a height (the latest committed one when omitted). `not-found` when no block at or below the
+   * height touched the contract; `ahead` when the height is above the server's head.
+   */
+  async state(address: string, at?: number): Promise<StateAnswer | "not-found" | "ahead"> {
+    const answer = await this.#get(STATE, "/mod-contracts/v1/state", {
+      address: toWire32(address, "contractAddress"),
+      height: at === undefined ? undefined : String(at),
+    });
+    if (!answer.ok) {
+      if (answer.error.code === "contract-not-found") return "not-found";
+      if (answer.error.code === "height-ahead") return "ahead";
+      throw answer.error;
+    }
+    const s = obj(STATE, "state", answer.body["state"]);
+    return {
+      readHeight: height(STATE, "height", answer.body["height"]),
+      block: head(STATE, "block", answer.body["block"]),
+      state: {
+        height: height(STATE, "state.height", s["height"]),
+        protocolVersion: int(STATE, "state.protocolVersion", s["protocolVersion"]),
+        hash: s["hash"] === undefined ? undefined : hex(STATE, "state.hash", s["hash"]),
+        bytes: hexToBytes(hex(STATE, "state.bytes", s["bytes"])),
+      },
+      parameters: hexToBytes(hex(STATE, "parameters", answer.body["parameters"])),
+    };
+  }
+
+  /** Where the contract at this address was deployed; null when no applied deploy created it. */
+  async deploy(address: string): Promise<Deploy | null> {
+    const answer = await this.#get(DEPLOY, "/mod-contracts/v1/deploy", { address: toWire32(address, "contractAddress") });
+    if (!answer.ok) {
+      if (answer.error.code === "contract-not-found") return null;
+      throw answer.error;
+    }
+    const d = obj(DEPLOY, "deploy", answer.body["deploy"]);
+    return {
+      height: height(DEPLOY, "deploy.height", d["height"]),
+      blockHash: hex(DEPLOY, "deploy.blockHash", d["blockHash"]),
+      txIndex: int(DEPLOY, "deploy.txIndex", d["txIndex"]),
+      txHash: hex(DEPLOY, "deploy.txHash", d["txHash"]),
+      outcome: outcome(DEPLOY, "deploy.outcome", d["outcome"]),
+    };
+  }
+
+  /** One page of a contract's events, in (height, transaction index, log index) order. */
+  async events(request: EventsRequest): Promise<EventsAnswer> {
+    const query =
+      "cursor" in request
+        ? { address: toWire32(request.address, "contractAddress"), cursor: request.cursor, limit: String(request.limit) }
+        : {
+            address: toWire32(request.address, "contractAddress"),
+            types: request.types === undefined ? undefined : request.types.join(","),
+            fromHeight: request.fromHeight === undefined ? undefined : String(request.fromHeight),
+            toHeight: request.toHeight === undefined ? undefined : String(request.toHeight),
+            limit: String(request.limit),
+          };
+    const answer = await this.#get(EVENTS, "/mod-contracts/v1/events", query);
+    if (!answer.ok) throw answer.error;
+    const events = answer.body["events"];
+    if (!Array.isArray(events)) throw shapeError(EVENTS, "events", events);
+    const next = answer.body["nextCursor"];
+    if (next !== null && typeof next !== "string") throw shapeError(EVENTS, "nextCursor", next);
+    return {
+      readHeight: height(EVENTS, "height", answer.body["height"]),
+      events: events.map((e, i) => eventRow(EVENTS, e, i)),
+      nextCursor: next,
+    };
+  }
+}
