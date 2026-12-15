@@ -91,3 +91,28 @@ output {
   margin: 0.25rem 0 0 6rem;
   white-space: pre-wrap;
 }
+
+/* The newest log line, kept in view at the bottom of the window. */
+.log-latest {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0.5rem 1rem;
+  background: Canvas;
+  border-top: 1px solid GrayText;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 1;
+}
+
+.log-latest.log-failed {
+  border-top-color: #c62828;
+}
+
+body {
+  padding-bottom: 3rem;
+}

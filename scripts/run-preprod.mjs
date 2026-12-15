@@ -1069,8 +1069,9 @@ try {
 
     connect: () =>
       step("connect", async (entry) => {
-        await page.waitForSelector(PAGE.password, { timeout: ACTION_MS });
-        if (await page.$eval(PAGE.password, (i) => !i.disabled)) {
+        // The page asks for no password since it uses a fixed one; an older page with the field is still typed into.
+        await page.waitForSelector(PAGE.wallet, { timeout: ACTION_MS });
+        if ((await page.$(PAGE.password)) !== null && (await page.$eval(PAGE.password, (i) => !i.disabled))) {
           await page.click(PAGE.password, { count: 3 });
           await page.type(PAGE.password, password);
         }

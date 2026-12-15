@@ -4,8 +4,8 @@ An example dApp page that deploys and calls Midnight contracts with midnight-js 
 wallet, reading the chain from an UmbraDB server instead of the Midnight indexer. It runs the counter of midnight-js's
 test kit; the page is laid out in contract panels, so another contract adds a panel.
 
-- **`src/main.ts`, `src/ui/`**: the page (plain TypeScript and DOM): settings, the wallet list, the private state
-  password, the counter panel, a step log with timings.
+- **`src/main.ts`, `src/ui/`**: the page (plain TypeScript and DOM): settings, the wallet list, the counter panel, a step log with timings; the newest log line is repeated in a bar at the
+  bottom of the window.
 - **`src/providers.ts`**: midnight-js's providers for a connector wallet and UmbraDB (below).
 - **`src/connector-errors.ts`**: a thin wrapper of the connector's `ConnectedAPI` that records each connector error's
   `code` and `reason` before rethrowing it; midnight-js's `ProviderFailedError` drops both.
@@ -44,12 +44,12 @@ Node 24 or later. Every dependency is pinned to an exact version from the npm re
    | Wallet URL | `http://127.0.0.1:10610/connector.html` | the Umbra web client's connector page, framed by the shim |
    | Network | `preprod` | `connect(networkId)` and the network transactions are built for |
 
-2. **Wallet**: type the private state password (at least 16 characters, midnight-js's rules: three character
-   classes, no runs or sequences), then "Connect" on one of the listed wallets. The page lists every entry of
+2. **Wallet**: "Connect" on one of the listed wallets. The page lists every entry of
    `window.midnight` whose `apiVersion` starts with "4." (name, icon, reverse DNS), the Umbra web client's shim among
-   them. The password is held in the page's memory until the page closes and encrypts the private state store
-   (IndexedDB, through `level`), whose account is the wallet's `shieldedCoinPublicKey`. After connecting, the page
-   writes one record to the store, reads it back and removes it.
+   them. The page asks for no password: midnight-js's private state store (IndexedDB, through `level`) needs one, and
+   the page gives it one fixed, public password (`src/store-password.ts`), so the store is not protected: anyone with
+   the browser profile can read it. The store's account is the wallet's `shieldedCoinPublicKey`. After connecting, the
+   page writes one record to the store, reads it back and removes it.
 3. **Counter**: "Deploy", or "Attach" to an address (the last one deployed or attached is remembered per network and
    UmbraDB URL); then `increment`, `decrement` by an amount, `reset`; `round` is read through the UmbraDB provider
    after each. Attaching keeps a private state the store already holds for the contract.
@@ -142,7 +142,7 @@ midnight-js's own compiled counter (the `increment` prover key's SHA-256 matches
 OpenZeppelin's confidential fungible token (CFT, `@openzeppelin/compact-contracts` 0.4.0-alpha.5) as the CFT client
 wraps it (`contracts/cft/`, provenance in `contracts/cft/SOURCE`). The page makes two accounts, A and B: each is two
 random 32-byte secrets kept as that account's private state in the private state store (IndexedDB, encrypted with the
-session's password), never shown or logged. A deploys the token and is its only minter.
+page's fixed, public password, so not protected), never shown or logged. A deploys the token and is its only minter.
 
 | Action | Circuit | Who |
 |---|---|---|
@@ -237,7 +237,7 @@ with `--experimental-transform-types` and `scripts/ts-resolve.mjs`.
 
 `scripts/run-preprod.mjs` drives a real Chrome through the page with the Umbra web client as its wallet, as a user
 would, once the page (10600) and the wallet (10610) are being served. It writes the page's settings and the wallet's
-Config, opens the page, types the private state password, picks the wallet, puts the wallet's words into the words
+Config, opens the page, picks the wallet, puts the wallet's words into the words
 field inside the wallet's frame, approves the connection, and runs a scenario:
 
 - `counter`: deploy, `increment` twice (`round` 2), reload, connect again, attach by the remembered address,
@@ -279,9 +279,10 @@ the page's private state store) between runs; `--reset-page-store` to delete the
 `--node-direct <URL>` to also try that node from the frame.
 
 - **The words** are read from the env file at run time and put into the frame's words field from the frame's own
-  script context (key events follow the browser's focused frame and could reach the page's inputs). The page's
-  password is random per run, or with `--profile-dir` drawn once and kept in `<profile>/umbra-run-page-password`
-  (mode 600), since the store it encrypts is kept there too. Words and password are never printed or written: every text of the record is redacted of the password and of
+  script context (key events follow the browser's focused frame and could reach the page's inputs). The page
+  asks for no password any more; the driver still draws one (random per run, or with `--profile-dir` kept in
+  `<profile>/umbra-run-page-password`, mode 600) for a page that has the field, and a profile whose store was written
+  with it needs `--reset-page-store` once. Words and password are never printed or written: every text of the record is redacted of the password and of
   any run of three or more consecutive words of the phrase, no screenshot is taken while the words field is in the
   frame, and the record is scanned for both at the end (a find fails the run). `--self-check` proves the redaction,
   the words file reader and the scan on a throwaway phrase; every run does it first.

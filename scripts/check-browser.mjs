@@ -5,8 +5,8 @@
 //      window.midnight. Requests to the UmbraDB URL and to the wallet URL in the page's settings are answered here, so
 //      nothing leaves the machine: UmbraDB's head route with CORS, the wallet's connector page as an empty document.
 //   3. Checks: no console error at load; cross-origin isolated; the wallet list shows the stand-in and the Umbra web
-//      client and leaves out the 3.x wallet; connect opens the level private state store on IndexedDB with a
-//      password; a deploy fetches the counter's keys from the page's origin, builds and "proves" the deploy, and
+//      client and leaves out the 3.x wallet; connect opens the level private state store on IndexedDB (the page
+//      asks for no password); a deploy fetches the counter's keys from the page's origin, builds and "proves" the deploy, and
 //      hands it to the stand-in's balanceUnsealedTransaction, which refuses it: the page must show that refusal's
 //      code and reason.
 //   4. Then the stand-in carries transactions through: it balances as the wallet does (its own intent at the lowest
@@ -41,7 +41,6 @@ const UMBRADB = "http://127.0.0.1:10620";
 const WALLET_ORIGIN = "http://127.0.0.1:10610";
 const NETWORK = "preprod";
 const CHROME = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const PASSWORD = "Headless-Check-Store-71";
 const STEP_TIMEOUT_MS = 120_000;
 
 const report = {
@@ -211,14 +210,13 @@ try {
   check("wallet list: the 3.x wallet left out", !wallets.some((w) => w.key === "older-wallet"), wallets);
   check("the shim's iframe embedded with allow=cross-origin-isolated", await page.$eval("iframe", (f) => f.getAttribute("allow") === "cross-origin-isolated" && f.src.startsWith("http://127.0.0.1:10610/")));
 
-  await page.type("#password", PASSWORD);
   await page.click("#wallets .wallet[data-key='headless-stand-in'] .wallet-connect");
   await page.waitForFunction(() => /connected to|failed/.test(document.querySelector("#session-status")?.textContent ?? ""), { timeout: STEP_TIMEOUT_MS });
   const session = await page.$eval("#session-status", (o) => o.textContent);
   check("connect and the private state store", session?.startsWith("connected to Headless stand-in") === true, session);
   const databases = await page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name));
   check("level opened its IndexedDB database", databases.some((name) => name?.startsWith("level-js-") || name?.includes("midnight")), databases);
-  check("the password field is cleared after use", (await page.$eval("#password", (i) => i.value)) === "");
+  check("the page asks for no password", (await page.$("#password")) === null);
 
   await page.click("#counter-deploy");
   await page.waitForFunction(() => [...document.querySelectorAll(".log li")].some((li) => /deploy counter \(/.test(li.textContent ?? "")), { timeout: STEP_TIMEOUT_MS });

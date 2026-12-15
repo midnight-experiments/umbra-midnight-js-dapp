@@ -8,10 +8,13 @@ export type StepStatus = "started" | "done" | "failed" | "info";
 
 export class StepLog {
   readonly element: HTMLOListElement;
+  /** The newest line again, for a bar that stays in view: the log itself is below the panels. */
+  readonly latest: HTMLElement;
   readonly #started = performance.now();
 
   constructor(readonly connectorLog: ConnectorErrorLog) {
     this.element = h("ol", { class: "log", "aria-live": "polite" });
+    this.latest = h("div", { class: "log-latest", "data-status": "info", hidden: true });
   }
 
   add(status: StepStatus, text: string, details: readonly string[] = []): void {
@@ -19,6 +22,11 @@ export class StepLog {
     const item = h("li", { class: `log-${status}`, "data-status": status }, h("span", { class: "log-at" }, `${at} s`), " ", h("span", { class: "log-status" }, status), " ", text);
     if (details.length > 0) item.append(h("pre", { class: "log-details" }, details.join("\n")));
     this.element.prepend(item);
+    const first = details[0]?.split("\n")[0];
+    this.latest.replaceChildren(h("span", { class: "log-status" }, status), " ", status === "failed" && first !== undefined ? `${text}: ${first}` : text);
+    this.latest.className = `log-latest log-${status}`;
+    this.latest.dataset.status = status;
+    this.latest.hidden = false;
   }
 
   /**

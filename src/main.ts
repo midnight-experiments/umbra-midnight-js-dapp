@@ -1,17 +1,17 @@
-// The example page: settings, the wallets found in `window.midnight`, the private state password, the contract panels
+// The example page: settings, the wallets found in `window.midnight`, the contract panels
 // and the step log. The connector shim is started first, with the wallet URL from the settings, so the Umbra web
 // client is listed beside any wallet a browser extension injected.
 
 import "./node-shims/globals.js";
 
 import type { ConnectedAPI } from "@midnightntwrk/dapp-connector-api";
-import { validatePassword } from "@midnight-ntwrk/midnight-js-utils";
 
 import { installShim } from "./connector-shim/shim.js";
 import { ConnectorErrorLog, recordingConnectedAPI } from "./connector-errors.js";
 import { disconnectedText, watchDisconnection } from "./disconnection.js";
 import { openSession, type Session, type SessionEvent } from "./providers.js";
 import { loadSettings, saveSettings, type Settings } from "./settings.js";
+import { STORE_PASSWORD } from "./store-password.js";
 import { cftPanel } from "./ui/cft-panel.js";
 import { counterPanel } from "./ui/counter-panel.js";
 import { describeCall, describeSessionEvent } from "./ui/describe.js";
@@ -57,9 +57,6 @@ const saveButton = actionButton(
 const panels: ContractPanel[] = [counterPanel(log, settings, localStorage, location.origin), cftPanel(log, settings, localStorage, location.origin)];
 const walletList = h("ul", { id: "wallets", class: "wallets" });
 const sessionStatus = h("output", { id: "session-status" }, "not connected");
-const passwordInput = h("input", { id: "password", type: "password", autocomplete: "off", minlength: "16", size: "32" });
-/** The private state password, held in this page's memory only, from the first connect until the page closes. */
-let password: string | undefined;
 let session: Session | undefined;
 /** The wallet of the last connect, offered again when the wallet ends the connection. */
 let lastWallet: WalletEntry | undefined;
@@ -94,19 +91,6 @@ const checkPrivateStore = async (opened: Session): Promise<void> => {
 };
 
 const connect = async (wallet: WalletEntry): Promise<void> => {
-  if (password === undefined) {
-    const typed = passwordInput.value;
-    try {
-      validatePassword(typed);
-    } catch (error) {
-      log.add("failed", "the private state password is not accepted", [error instanceof Error ? error.message : String(error)]);
-      return;
-    }
-    password = typed;
-    passwordInput.value = "";
-    passwordInput.disabled = true;
-    passwordInput.placeholder = "held for this page";
-  }
   lastWallet = wallet;
   setSession(undefined, `connecting to ${wallet.name}…`);
   const connected = await log.step(`connect ${wallet.name} (${settings.networkId})`, () => wallet.api.connect(settings.networkId));
@@ -119,7 +103,7 @@ const connect = async (wallet: WalletEntry): Promise<void> => {
       connected: recordingConnectedAPI(connected as ConnectedAPI, connectorLog),
       umbradbUrl: settings.umbradbUrl,
       networkId: settings.networkId,
-      password: password as string,
+      password: STORE_PASSWORD,
       onEvent: (event: SessionEvent) => log.add("error" in event ? "failed" : "info", describeSessionEvent(event)),
     }),
   );
@@ -170,13 +154,13 @@ app.replaceChildren(
     "section",
     { class: "panel", id: "connect" },
     h("h2", {}, "Wallet"),
-    h("div", { class: "row" }, h("label", { for: "password" }, "Private state password "), passwordInput, h("span", { class: "hint" }, " at least 16 characters, typed once per page load")),
     walletList,
     actionButton("Find wallets again", async () => showWallets(), { id: "wallets-refresh" }),
     h("p", {}, "Session: ", sessionStatus, " ", reconnectButton),
   ),
   ...panels.map((panel) => panel.element),
   h("section", { class: "panel", id: "log-panel" }, h("h2", {}, "Log"), log.element),
+  log.latest,
 );
 
 try {
