@@ -11,5 +11,6 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "vite.config.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/connector-shim/shim.ts"]
 }
