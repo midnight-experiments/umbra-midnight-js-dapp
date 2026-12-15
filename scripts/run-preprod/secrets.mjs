@@ -3,7 +3,7 @@
 // the file and the variable only.
 
 import { randomBytes, randomInt } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -56,6 +56,26 @@ export const makePassword = () => {
       // Rarely a random draw holds a run or a sequence: draw again.
     }
   }
+};
+
+/**
+ * The private state password kept in `file`: read when the file exists, else drawn as {@link makePassword} does and
+ * written with mode 600. The page's store lives in a kept Chrome profile and is encrypted with this password, so a
+ * later run with the same profile must type the same one. A file whose text midnight-js does not accept is refused.
+ */
+export const keptPassword = (file) => {
+  if (existsSync(file)) {
+    const kept = readFileSync(file, "utf8").trim();
+    try {
+      validatePassword(kept);
+    } catch {
+      throw new Error(`the password kept in ${file} is not one midnight-js accepts: delete it, and the page's store with --reset-page-store`);
+    }
+    return kept;
+  }
+  const drawn = makePassword();
+  writeFileSync(file, `${drawn}\n`, { mode: 0o600, flag: "wx" });
+  return drawn;
 };
 
 const tokens = (text) => [...text.matchAll(/[a-z]+/gi)].map((m) => ({ word: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length }));
@@ -157,6 +177,12 @@ export const selfCheck = () => {
     results.push({ name: "the leak scan passes a redacted record", pass: leakScan({ phrase, password }, record).length === 0 });
     writeFileSync(join(record, "leak.jsonl"), JSON.stringify({ text: run(5, 9) }));
     results.push({ name: "the leak scan finds an unredacted run", pass: leakScan({ phrase, password }, record).length === 1 });
+    const keptFile = join(dir, "kept-password");
+    const first = attempt(() => keptPassword(keptFile));
+    const again = attempt(() => keptPassword(keptFile));
+    results.push({ name: "a kept password is drawn once, written mode 600, and read back the same", pass: first.value !== undefined && again.value === first.value && (statSync(keptFile).mode & 0o777) === 0o600 });
+    writeFileSync(keptFile, "short\n");
+    results.push({ name: "a kept password midnight-js refuses is refused without showing it", pass: attempt(() => keptPassword(keptFile)).error?.includes("short") === false });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

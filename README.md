@@ -275,12 +275,13 @@ circuit above `--wallet-page-rows` or one the page fails), `--wallet-material`, 
 <JSON>` (wallet Config keys of `umbra-wallet-config`; only the keys given are changed); `--action-timeout-min` (45, per
 action; the wallet gives a dApp proof 60 minutes) and `--sync-timeout-min` (120, for the reads after connecting, which
 wait for the wallet's first sync); `--headed`; `--profile-dir` to keep the Chrome profile (the wallet's synced data,
-the page's private state store) between runs;
+the page's private state store) between runs; `--reset-page-store` to delete the page origin's IndexedDB in it first;
 `--node-direct <URL>` to also try that node from the frame.
 
 - **The words** are read from the env file at run time and put into the frame's words field from the frame's own
   script context (key events follow the browser's focused frame and could reach the page's inputs). The page's
-  password is random per run. Words and password are never printed or written: every text of the record is redacted of the password and of
+  password is random per run, or with `--profile-dir` drawn once and kept in `<profile>/umbra-run-page-password`
+  (mode 600), since the store it encrypts is kept there too. Words and password are never printed or written: every text of the record is redacted of the password and of
   any run of three or more consecutive words of the phrase, no screenshot is taken while the words field is in the
   frame, and the record is scanned for both at the end (a find fails the run). `--self-check` proves the redaction,
   the words file reader and the scan on a throwaway phrase; every run does it first.

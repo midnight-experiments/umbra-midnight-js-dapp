@@ -23,7 +23,7 @@ import { parseArgs, promisify } from "node:util";
 
 import puppeteer from "puppeteer-core";
 
-import { leakScan, makePassword, readWords, redactor, selfCheck, throwawayPhrase } from "./run-preprod/secrets.mjs";
+import { keptPassword, leakScan, makePassword, readWords, redactor, selfCheck, throwawayPhrase } from "./run-preprod/secrets.mjs";
 
 // ── what the driver finds on the page and in the wallet's frame ───────────────────────────────────────────────────
 // The page: this repository's src/main.ts and src/ui/. The wallet: the Umbra web client's connector page
@@ -164,6 +164,7 @@ const OPTIONS = {
   "uasm-interval-ms": { type: "string", default: "10000", help: "interval of measureUserAgentSpecificMemory in the frame during transaction steps (0: before and after only)" },
   "shared-process": { type: "boolean", default: false, help: "leave the wallet frame in the page's renderer process (default: its own, origin-keyed)" },
   "profile-dir": { type: "string", help: "Chrome profile to use and keep (default: a fresh one, deleted at the end)" },
+  "reset-page-store": { type: "boolean", default: false, help: "delete the page origin's IndexedDB (its private state store) in the profile before the run; the wallet's synced data stays" },
   "node-direct": { type: "string", help: "wallet.node: also try this node URL from the frame, beside Config's node and the wallet server's /midnight-node" },
   chrome: { type: "string", help: "Chrome executable (default $CHROME or the standard install)" },
   "keep-open": { type: "boolean", default: false, help: "with --headed: on failure leave Chrome open until Ctrl-C" },
@@ -300,7 +301,11 @@ else if (rehearse === undefined && usesShimWallet) {
   if (args["words-file"] === undefined || args["words-var"] === undefined) throw new Error("the Umbra web client needs --words-file <env file> --words-var <NAME>");
   phrase = readWords(args["words-file"], args["words-var"]);
 }
-const password = makePassword();
+// A kept profile keeps the page's encrypted private state store: its password is kept beside it, so the next run with
+// the profile opens the store again (the contracts' private states, the CFT's accounts among them).
+const PASSWORD_FILE = args["profile-dir"] === undefined ? undefined : join(resolve(args["profile-dir"]), "umbra-run-page-password");
+if (PASSWORD_FILE !== undefined) mkdirSync(resolve(args["profile-dir"]), { recursive: true });
+const password = PASSWORD_FILE === undefined ? makePassword() : keptPassword(PASSWORD_FILE);
 const secrets = { phrase, password };
 const redact = redactor(secrets);
 
@@ -361,7 +366,7 @@ const runInfo = {
   page: { url: PAGE_URL, settings: { umbradbUrl: UMBRADB_URL, walletUrl: WALLET_URL, networkId: NETWORK } },
   wallet: { name: args["wallet-name"], url: WALLET_URL, configSet: usesShimWallet ? walletConfig : "not set (another wallet)" },
   words: phrase === undefined ? "none" : rehearse === "fake" ? "a throwaway phrase generated for this run" : `from ${args["words-file"]}, variable ${args["words-var"]}`,
-  password: "random per run, not recorded",
+  password: PASSWORD_FILE === undefined ? "random per run, not recorded" : `kept in ${PASSWORD_FILE} (mode 600), not recorded`,
   limits: { actionMinutes: ACTION_MS / 60_000, syncMinutes: SYNC_MS / 60_000, memoryIntervalMs: MEMORY_MS, uasmIntervalMs: UASM_MS },
   redactionSelfCheck: `${checks.filter((c) => c.pass).length}/${checks.length} pass`,
 };
@@ -420,6 +425,13 @@ try {
   const browserSession = await browser.target().createCDPSession();
   const page = await browser.newPage();
   if (rehearsal !== undefined) await rehearsal.prepare(page);
+  if (args["reset-page-store"]) {
+    const pageSession = await page.createCDPSession();
+    await pageSession.send("Storage.clearDataForOrigin", { origin: PAGE_ORIGIN, storageTypes: "indexeddb" });
+    await pageSession.detach();
+    runInfo.pageStoreReset = `the IndexedDB of ${PAGE_ORIGIN} was deleted before the run`;
+    say(`page store: the IndexedDB of ${PAGE_ORIGIN} deleted`);
+  }
 
   // ── consoles, requests, workers ─────────────────────────────────────────────────────────────────────────────
   page.on("console", (message) => {
