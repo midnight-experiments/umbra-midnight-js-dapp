@@ -715,6 +715,21 @@ try {
    */
   const clickInFrame = async (frame, selector) => {
     await page.waitForFunction((s) => document.querySelector(s)?.hidden === false, { polling: "mutation", timeout: 60_000 }, PAGE.shimFrame);
+    // The frame lays out only once the page shows it: a click whose point was taken before that lands nowhere. Wait
+    // until the frame has a viewport and the target's box stayed the same over two of the frame's animation frames.
+    await frame.waitForFunction(
+      (s) =>
+        new Promise((resolve) => {
+          const box = () => {
+            const r = document.querySelector(s)?.getBoundingClientRect();
+            return r === undefined || r.width === 0 || window.innerWidth === 0 ? "" : `${r.x},${r.y},${r.width},${r.height}`;
+          };
+          const first = box();
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(first !== "" && box() === first)));
+        }),
+      { polling: 100, timeout: 60_000 },
+      selector,
+    );
     await frame.click(selector);
   };
 
