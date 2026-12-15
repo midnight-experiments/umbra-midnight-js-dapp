@@ -2,8 +2,9 @@
 <!--
   A stand-in for the Umbra web client's connector page, served by the run driver's rehearsal only. It speaks the
   connector bridge protocol (src/connector-shim/protocol.ts) and draws the same elements the real page draws: the words
-  field, "Opening the wallet…", and approvals whose buttons work only after the frame has been visible and uncovered for
-  500 ms (IntersectionObserver with trackVisibility). It reads the wallet's Config from the same local storage key.
+  field, the status line (`#wallet-status`: "Opening the wallet…", "Syncing: …", then "Synced: …"), and approvals whose
+  buttons work only after the frame has been visible and uncovered for 500 ms (IntersectionObserver with
+  trackVisibility). It reads the wallet's Config from the same local storage key.
   Balancing and submitting are done by the rehearsal server (/fake/*); proofs are empty. On purpose it logs the words it
   was given to its console, so the driver's redaction of the frame's console is exercised.
 -->
@@ -91,7 +92,7 @@
         }
         delete screen.dataset.problem;
         screen.hidden = busy === "";
-        screen.innerHTML = busy === "" ? "" : `<p class="small">${esc(busy)}</p>`;
+        screen.innerHTML = busy === "" ? "" : `<p class="small" id="wallet-status">${esc(busy)}</p>`;
       };
 
       // The buttons of an approval work once the screen has been visible and uncovered for 500 ms with it on.
@@ -226,13 +227,14 @@
               busy = "Opening the wallet…";
               draw();
               const sync = holdMemory(192, 4000);
+              const started = performance.now();
               for (const [i, phase] of ["Reading the commitments file", "Scanning for this wallet's coins", "Reading the coins", "Reading the Dust's paths in the tree"].entries()) {
-                busy = `${phase} (${i + 1} of 4)`;
+                busy = `Syncing: ${phase} (step ${i + 1} of 4).`;
                 draw();
                 await new Promise((r) => setTimeout(r, 1200));
               }
               await sync;
-              busy = "";
+              busy = `Synced: first sync in ${((performance.now() - started) / 1000).toFixed(1)} s, 5.7 MB received in 25 requests. 2 Dust chains.`;
               draw();
               open = true;
               console.info("fake connector: first sync done");
@@ -250,6 +252,9 @@
         getConnectionStatus: () => (connected ? { status: "connected", networkId: config.network } : { status: "disconnected" }),
         hintUsage: () => undefined,
         getShieldedAddresses: () => ADDRESSES,
+        getDustAddress: () => ({ dustAddress: "mn_dust_preprod1fakefakefakefakefakefakefakefakefakefakefakefake" }),
+        getDustBalance: () => ({ cap: 5_000_000_000_000_000_000n, balance: 4_000_000_000_000_000_000n }),
+        getShieldedBalances: () => ({}),
         getConfiguration: () => ({ indexerUri: `${config.server}/api/v4/graphql`, indexerWsUri: `${config.server}/api/v4/graphql`, substrateNodeUri: config.node, networkId: config.network }),
         getProvingProvider: ([handle]) => {
           const provingProvider = `pp-${nextHandle++}`;
