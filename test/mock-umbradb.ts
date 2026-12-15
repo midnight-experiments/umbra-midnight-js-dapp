@@ -1,5 +1,8 @@
-// An in-process stand-in for an UmbraDB server's chain and contract routes, built from the request and answer
-// examples of their specifications. It is a `fetch`: no socket, no network. Every request is recorded.
+// An in-process stand-in for an UmbraDB server's chain and contract routes: the answer shapes and refusal codes the
+// server serves. It is a `fetch`: no socket, no network. Every request is recorded.
+//
+// Refusals are `{ error: { code, message } }`: a malformed parameter is 400 `invalid-request`; before any block,
+// every route is 503 `no-committed-height`.
 
 import type { Fetch } from "../src/umbradb-provider/index.js";
 
@@ -22,13 +25,37 @@ export type MockEvent = {
   fields: Record<string, unknown> | null;
   fieldsError?: string;
   data: string;
+  /** The entry point of the call that logged it; `mint` by default. */
+  entryPoint?: string;
 };
+
+/** The refusals of the state route that are about the state itself, with their HTTP status. */
+export const STATE_REFUSALS = {
+  "ledger-8-state": [501, "the contract's state at the height was recorded under ledger 8, whose states this server does not load"],
+  "state-too-large": [429, "the contract's state is larger than this server's maxStateBytes"],
+} as const;
+export type StateRefusal = keyof typeof STATE_REFUSALS;
+
+const EVENT_TYPE_NAMES = [
+  "ShieldedSpend",
+  "ShieldedReceive",
+  "ShieldedMint",
+  "ShieldedBurn",
+  "UnshieldedSpend",
+  "UnshieldedReceive",
+  "UnshieldedMint",
+  "UnshieldedBurn",
+  "Paused",
+  "Unpaused",
+  "Misc",
+];
 
 const hex = (bytes: Uint8Array): string => `0x${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 export const blockHash = (height: number, fork = 0): string => `0x${fork.toString(16).padStart(8, "0")}${"b".repeat(48)}${height.toString(16).padStart(8, "0")}`;
 const HASH = /^0x[0-9a-f]{64}$/;
 
 type Cursor = { a: string; t: string[] | null; f: number; to: number; last: [number, number, number]; snap: number };
+const utf8Hex = (text: string): string => `0x${Array.from(new TextEncoder().encode(text), (b) => b.toString(16).padStart(2, "0")).join("")}`;
 const encodeCursor = (c: Cursor): string => btoa(JSON.stringify(c)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const decodeCursor = (s: string): Cursor | undefined => {
   try {
@@ -44,6 +71,12 @@ export class MockUmbraDB {
   readonly states = new Map<string, StateRow[]>();
   readonly deploys = new Map<string, Deploy>();
   readonly events = new Map<string, MockEvent[]>();
+  /** A contract's log sites the server could not read, by height: counted in `unresolvedSites`. */
+  readonly unresolved = new Map<string, number[]>();
+  /** A state read of these contracts is refused with the code, as the server refuses a state it cannot load. */
+  readonly stateRefusals = new Map<string, StateRefusal>();
+  /** Below this height the server holds no ledger parameters: a state read there is 404 `height-not-stored`. */
+  parametersFrom = 0;
   /** Every request, as `path?query`. */
   readonly requests: string[] = [];
   parameters: string;
@@ -109,7 +142,7 @@ export class MockUmbraDB {
     const head = this.blocks[this.head] as Block;
     const read = { height: String(head.height), hash: head.hash };
     const address = q.get("address");
-    if (address !== null && !HASH.test(address)) return refuse(400, "invalid-argument", "address must be 0x and 64 lowercase hex digits");
+    if (address !== null && !HASH.test(address)) return refuse(400, "invalid-request", "input.address: expected 32 bytes as 0x-prefixed lowercase hex");
     const heightParam = (name: string): number | undefined | "bad" => {
       const v = q.get(name);
       if (v === null) return undefined;
@@ -128,6 +161,10 @@ export class MockUmbraDB {
         if (h !== undefined && h > head.height) return refuse(400, "height-ahead");
         const block = h !== undefined ? this.blocks[h] : this.blocks.find((b) => b.hash === byHash);
         if (block === undefined) return refuse(404, "no-block");
+        const transactions = this.transactions
+          .filter((t) => t.height === block.height)
+          .sort((x, y) => x.txIndex - y.txIndex)
+          .map((t) => ({ hash: t.hash, txIndex: t.txIndex, kind: "regular", size: 100, outcome: t.outcome, segments: t.segments }));
         return answer(200, {
           ...read,
           block: {
@@ -136,7 +173,7 @@ export class MockUmbraDB {
             parentHash: blockHash(Math.max(0, block.height - 1)),
             blockTime: block.time,
             protocolVersion: block.protocolVersion,
-            transactions: [],
+            transactions,
           },
         });
       }
@@ -165,26 +202,33 @@ export class MockUmbraDB {
       }
 
       case "/mod-contracts/v1/state": {
-        if (address === null) return refuse(400, "invalid-argument");
+        if (address === null) return refuse(400, "invalid-request", "input.address: required");
         const h = heightParam("height");
-        if (h === "bad") return refuse(400, "invalid-argument");
+        if (h === "bad") return refuse(400, "invalid-request", "input.height: expected digits");
         const asked = h ?? head.height;
-        if (asked > head.height) return refuse(400, "height-ahead");
+        if (asked > head.height) return refuse(400, "height-ahead", "the height is above the committed height");
         const row = [...(this.states.get(address) ?? [])].reverse().find((s) => s.height <= asked);
         if (row === undefined) return refuse(404, "contract-not-found", "no block at or below the height touched the contract");
+        const refusal = this.stateRefusals.get(address);
+        if (refusal !== undefined) {
+          const [status, message] = STATE_REFUSALS[refusal];
+          return refuse(status, refusal, message);
+        }
+        if (asked < this.parametersFrom) return refuse(404, "height-not-stored", "this database holds no ledger parameters at the height");
         const block = this.blocks[asked] as Block;
+        const recorded = this.blocks[row.height] as Block;
         return answer(200, {
           ...read,
           block: { height: String(asked), hash: block.hash, protocolVersion: block.protocolVersion },
-          state: { height: String(row.height), protocolVersion: (this.blocks[row.height] as Block).protocolVersion, bytes: row.bytes },
+          state: { height: String(row.height), hash: recorded.hash, protocolVersion: recorded.protocolVersion, bytes: row.bytes },
           parameters: this.parameters,
         });
       }
 
       case "/mod-contracts/v1/deploy": {
-        if (address === null) return refuse(400, "invalid-argument");
+        if (address === null) return refuse(400, "invalid-request", "input.address: required");
         const d = this.deploys.get(address);
-        if (d === undefined || d.height > head.height) return refuse(404, "contract-not-found");
+        if (d === undefined || d.height > head.height) return refuse(404, "contract-not-found", "no applied deploy created the contract");
         const block = this.blocks[d.height] as Block;
         return answer(200, {
           ...read,
@@ -193,28 +237,32 @@ export class MockUmbraDB {
       }
 
       case "/mod-contracts/v1/events": {
-        if (address === null) return refuse(400, "invalid-argument");
+        if (address === null) return refuse(400, "invalid-request", "input.address: required");
         const limitParam = heightParam("limit");
-        if (limitParam === "bad" || (limitParam !== undefined && (limitParam < 1 || limitParam > 1000))) return refuse(400, "invalid-argument");
+        if (limitParam === "bad" || (limitParam !== undefined && (limitParam < 1 || limitParam > 1000))) return refuse(400, "invalid-request", "input.limit: 1 to 1000");
         const limit = limitParam ?? 100;
         let cursor: Cursor;
         const given = q.get("cursor");
         if (given !== null) {
-          if (q.has("types") || q.has("fromHeight") || q.has("toHeight")) return refuse(400, "cursor-mismatch");
+          if (q.has("types") || q.has("fromHeight") || q.has("toHeight")) return refuse(400, "cursor-mismatch", "cursor: given beside a selection it carries");
+          if (!/^[A-Za-z0-9_-]{1,2048}$/.test(given)) return refuse(400, "invalid-request", "input.cursor: expected a cursor this route gave");
           const decoded = decodeCursor(given);
-          if (decoded === undefined) return refuse(400, "invalid-argument");
-          if (decoded.a !== address) return refuse(400, "cursor-mismatch");
-          if (decoded.snap > head.height) return refuse(400, "height-ahead");
+          if (decoded === undefined) return refuse(400, "invalid-cursor", "cursor: not a cursor of this route");
+          if (decoded.a !== address) return refuse(400, "cursor-mismatch", "cursor: not a cursor this route gave for this address");
+          if (decoded.snap > head.height) return refuse(400, "height-ahead", "the cursor's pass is above the committed height");
           cursor = decoded;
         } else {
           const from = heightParam("fromHeight");
           const to = heightParam("toHeight");
-          if (from === "bad" || to === "bad") return refuse(400, "invalid-argument");
-          if (to !== undefined && to > head.height) return refuse(400, "height-ahead");
+          if (from === "bad" || to === "bad") return refuse(400, "invalid-request", "input: heights are digits");
           const types = q.get("types");
-          if (types === "") return refuse(400, "invalid-argument");
-          cursor = { a: address, t: types === null ? null : types.split(","), f: from ?? 0, to: to ?? head.height, last: [-1, -1, -1], snap: head.height };
-          if (cursor.f > cursor.to) return refuse(400, "empty-range");
+          const names = types === null ? null : types.split(",");
+          if (names !== null && (names.some((n) => !EVENT_TYPE_NAMES.includes(n)) || new Set(names).size !== names.length)) {
+            return refuse(400, "invalid-request", "input.types: event types separated by commas, each at most once");
+          }
+          if (from !== undefined && to !== undefined && from > to) return refuse(400, "empty-range", "fromHeight is above toHeight");
+          // A toHeight above the committed height is read as it; a fromHeight above it matches nothing.
+          cursor = { a: address, t: names, f: from ?? 0, to: Math.min(to ?? head.height, head.height), last: [-1, -1, -1], snap: head.height };
         }
         const after = (e: MockEvent): boolean => {
           const [h, t, l] = cursor.last;
@@ -226,6 +274,10 @@ export class MockUmbraDB {
         const page = matching.slice(0, limit);
         const last = page.at(-1);
         const nextCursor = matching.length > limit && last !== undefined ? encodeCursor({ ...cursor, last: [last.height, last.txIndex, last.logIndex] }) : null;
+        // Unresolved sites in the positions the page covers: after the previous page's last event, through this page's
+        // last event (through the range's end on the last page). Sites are counted by height here.
+        const coveredTo = nextCursor === null ? Math.min(cursor.to, cursor.snap) : (last as MockEvent).height;
+        const unresolvedSites = (this.unresolved.get(address) ?? []).filter((h) => h >= Math.max(cursor.f, cursor.last[0] + 1) && h <= coveredTo).length;
         const events = page.map((e) => {
           const block = this.blocks[e.height] as Block;
           return {
@@ -235,7 +287,7 @@ export class MockUmbraDB {
             txHash: e.txHash,
             blockHash: block.hash,
             protocolVersion: block.protocolVersion,
-            entryPoint: { hex: "0x6d696e74", utf8: "mint" },
+            entryPoint: { hex: utf8Hex(e.entryPoint ?? "mint"), utf8: e.entryPoint ?? "mint" },
             segment: 0,
             version: e.version ?? 1,
             eventType: e.eventType,
@@ -244,7 +296,7 @@ export class MockUmbraDB {
             data: e.data,
           };
         });
-        return answer(200, { ...read, events, nextCursor });
+        return answer(200, { ...read, events, nextCursor, unresolvedSites });
       }
 
       default:

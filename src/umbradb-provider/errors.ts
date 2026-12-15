@@ -10,7 +10,7 @@ export class UmbraDBProviderError extends Error {
   }
 }
 
-/** A refusal from an UmbraDB route, with the server's own text passed through. */
+/** A refusal from an UmbraDB route, naming what was asked, with the server's own text passed through. */
 export class UmbraDBRouteError extends UmbraDBProviderError {
   override readonly name: string = "UmbraDBRouteError";
 
@@ -18,9 +18,11 @@ export class UmbraDBRouteError extends UmbraDBProviderError {
     readonly route: string,
     readonly status: number,
     readonly code: string | undefined,
-    serverMessage: string,
+    readonly serverMessage: string,
+    /** What the request asked for, e.g. "contract 5c1f… at height 12". */
+    readonly subject?: string,
   ) {
-    super(`${route} answered ${status}${code === undefined ? "" : ` ${code}`}: ${serverMessage}`);
+    super(`${route}${subject === undefined ? "" : ` for ${subject}`} answered ${status}${code === undefined ? "" : ` ${code}`}: ${serverMessage}`);
   }
 }
 

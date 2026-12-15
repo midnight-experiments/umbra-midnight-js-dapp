@@ -199,9 +199,20 @@ Addresses and hashes are sent as lowercase `0x` hex; every hex value returned is
 | `watchForContractState`, `watchForUnshieldedBalances` | `GET /mod-contracts/v1/state?address=`, polled |
 | `watchForTxData` | `GET /mod-chain/v1/transaction?hash=<kept hash>`, polled |
 | `watchForDeployTxData` | a kept deploy: as `watchForTxData`; otherwise `GET /mod-contracts/v1/deploy?address=`, polled, then `GET /mod-chain/v1/transaction?hash=<deploy txHash>` |
-| `contractStateObservable`, `unshieldedBalancesObservable` (`latest`) | `GET /mod-contracts/v1/state?address=`, polled; per skipped change `…&height=<R − 1>`; `GET /mod-chain/v1/block?height=` when the hash of a recording block is not in the answer |
+| `contractStateObservable`, `unshieldedBalancesObservable` (`latest`) | `GET /mod-contracts/v1/state?address=`, polled; per skipped change `…&height=<R − 1>`; the recording block's hash is the answer's `state.hash` |
 | `queryContractEvents` | `GET /mod-contracts/v1/events?address=[&types=][&fromHeight=][&toHeight=]&limit=`, then `?address=&cursor=&limit=`; with `transactionHash`, first `GET /mod-chain/v1/transaction?hash=` |
 | `contractEventsObservable` | the events route, polled, from the height of the previous pass |
+
+### Refusals
+
+Each refusal the provider passes on names the route and what was asked (`… for contract 0x… at height 12 answered
+404 height-not-stored: <the server's text>`). Read as an answer, not a failure: the head's 503
+`no-committed-height` (no head yet), the block route's `no-block` and `height-ahead` (no such block), the state route's
+`contract-not-found` (no contract) and `height-ahead` (retried for 60 s). Every other code fails with the server's
+words, among them the state route's `height-not-stored` (no stored block or ledger parameters at that height: not a
+missing contract), `ledger-8-state` and `state-too-large`. An events page that reports `unresolvedSites` above 0 (a
+server running the development-only fast log reader) fails the read, as an event whose `fields` are null does, since
+events may be missing.
 
 ## Tests
 

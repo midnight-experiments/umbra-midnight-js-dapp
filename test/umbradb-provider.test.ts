@@ -595,6 +595,100 @@ describe("plain refusals", () => {
 
   it("passes the server's own text through, prefixed", async () => {
     const error = await caught(() => provider().queryContractEvents({ contractAddress: ADDRESS, fromBlock: 9, toBlock: 8 }));
-    expectRefusal(error, /GET \/mod-contracts\/v1\/events answered 400 empty-range/);
+    expectRefusal(error, new RegExp(`GET /mod-contracts/v1/events for the events of contract ${WIRE_ADDRESS} answered 400 empty-range: fromHeight is above toHeight`));
+  });
+
+  it("checks an address before any request; the server refuses a malformed one invalid-request", async () => {
+    const upper = `0x${"5C1F".repeat(16)}`;
+    const answer = await mock.fetch(`http://umbradb.test/mod-contracts/v1/state?address=${upper}`);
+    expect([answer.status, ((await answer.json()) as { error: { code: string } }).error.code]).toEqual([400, "invalid-request"]);
+    mock.requests.length = 0;
+    await expect(provider().queryContractState("5c1f")).rejects.toThrow();
+    expect(mock.requests).toEqual([]);
+  });
+});
+
+describe("refusals of the served routes", () => {
+  beforeEach(() => {
+    mock.setState(WIRE_ADDRESS, 3, stateBytes(30n));
+  });
+
+  it("reads no head before the server has committed a block, and fails on any other 503", async () => {
+    const empty = new MockUmbraDB(LedgerParameters.initialParameters().serialize(), 0);
+    expect(await umbradbPublicDataProvider({ url: "http://umbradb.test", fetch: empty.fetch }).queryBlock()).toBeNull();
+    const proxy = async () => new Response("upstream down", { status: 503, statusText: "Service Unavailable" });
+    expectRefusal(await caught(() => umbradbPublicDataProvider({ url: "http://umbradb.test", fetch: proxy }).queryBlock()), /mod-chain\/v1\/head for the head answered 503: Service Unavailable/);
+  });
+
+  it("gives null for no-block and height-ahead only; a 404 without that code fails, naming the block", async () => {
+    const noModule = async () => new Response(JSON.stringify({ error: { code: "not-found", message: "no route" } }), { status: 404 });
+    const error = await caught(() => umbradbPublicDataProvider({ url: "http://umbradb.test", fetch: noModule }).queryBlock({ type: "blockHeight", blockHeight: 4 }));
+    expectRefusal(error, /mod-chain\/v1\/block for the block at height 4 answered 404 not-found: no route/);
+  });
+
+  it("fails a state read at a height without stored parameters, naming the height, and never reads it as a missing contract", async () => {
+    mock.parametersFrom = 6;
+    const error = await caught(() => provider().queryContractState(ADDRESS, { type: "blockHeight", blockHeight: 4 }));
+    expectRefusal(error, new RegExp(`for contract ${WIRE_ADDRESS} at height 4 answered 404 height-not-stored: this database holds no ledger parameters at the height`));
+    expect(await provider().queryContractState(ADDRESS, { type: "blockHeight", blockHeight: 6 })).not.toBeNull();
+    // A call's pinned read and a wait fail the same way rather than reading "no contract".
+    mock.parametersFrom = 100;
+    expectRefusal(await caught(() => provider().queryZSwapAndContractState(ADDRESS)), /at the committed height answered 404 height-not-stored/);
+    expectRefusal(await caught(() => provider().watchForContractState(ADDRESS)), /height-not-stored/);
+  });
+
+  it("fails a ledger 8 state and a state too large for the server with the server's words", async () => {
+    mock.stateRefusals.set(WIRE_ADDRESS, "ledger-8-state");
+    expectRefusal(await caught(() => provider().queryContractState(ADDRESS)), /answered 501 ledger-8-state: the contract's state at the height was recorded under ledger 8/);
+    mock.stateRefusals.set(WIRE_ADDRESS, "state-too-large");
+    expectRefusal(await caught(() => provider().queryContractState(ADDRESS)), /answered 429 state-too-large: the contract's state is larger than this server's maxStateBytes/);
+  });
+
+  it("takes a recorded state's block hash from the state answer, with no block read", async () => {
+    const { state, subscription } = collect(provider().contractStateObservable(ADDRESS, { type: "latest" }));
+    await pollUntil(() => state.values.length === 1);
+    expect(state.values[0]).toMatchObject({ blockHeight: 3, blockHash: blockHash(3).slice(2) });
+    expect(mock.requestsTo("/mod-chain/v1/block")).toEqual([]);
+    subscription.unsubscribe();
+  });
+
+  it("refuses a state answer without the recording block's hash", async () => {
+    const withoutHash = async (input: string) => {
+      const answer = (await (await mock.fetch(input)).json()) as { state: Record<string, unknown> };
+      delete answer.state["hash"];
+      return new Response(JSON.stringify(answer), { status: 200 });
+    };
+    const error = await caught(() => umbradbPublicDataProvider({ url: "http://umbradb.test", fetch: withoutHash }).queryContractState(ADDRESS));
+    expectRefusal(error, /answered state.hash as undefined/);
+  });
+
+  it("reads a toBlock above the head as the head, and a stream from above the head as nothing yet", async () => {
+    mock.addEvent(WIRE_ADDRESS, miscEvent(10, 0, 0, 1));
+    expect(await provider().queryContractEvents({ contractAddress: ADDRESS, fromBlock: 9, toBlock: 50 })).toHaveLength(1);
+    expect(mock.requests.at(-1)).toBe(`/mod-contracts/v1/events?address=${WIRE_ADDRESS}&fromHeight=9&toHeight=50&limit=100`);
+    const { state, subscription } = collect(provider().contractEventsObservable({ contractAddress: ADDRESS }, { startAt: { fromBlock: 12 } }));
+    await pollUntil(() => false, 2);
+    expect(state.values).toEqual([]);
+    expect(state.error).toBeUndefined();
+    mock.mine(2);
+    mock.addEvent(WIRE_ADDRESS, miscEvent(12, 0, 0, 2));
+    await pollUntil(() => state.values.length === 1);
+    expect(unpackPosition(state.values[0]!.id)).toEqual({ height: 12, index: 0 });
+    subscription.unsubscribe();
+  });
+
+  it("fails an events read whose page covers log sites the server could not read", async () => {
+    mock.addEvent(WIRE_ADDRESS, miscEvent(4, 0, 0, 1));
+    mock.addEvent(WIRE_ADDRESS, miscEvent(8, 0, 0, 2));
+    mock.unresolved.set(WIRE_ADDRESS, [6]);
+    expect(await provider().queryContractEvents({ contractAddress: ADDRESS, toBlock: 5 })).toHaveLength(1);
+    expectRefusal(await caught(() => provider().queryContractEvents({ contractAddress: ADDRESS })), /could not read 1 log site\(s\) of contract 5c1f.*events may be missing/);
+  });
+
+  it("passes the cursor refusals through", async () => {
+    for (const [cursor, code] of [["bm90LWpzb24", "invalid-cursor"], ["a+b", "invalid-request"]] as const) {
+      const answer = await mock.fetch(`http://umbradb.test/mod-contracts/v1/events?address=${WIRE_ADDRESS}&cursor=${encodeURIComponent(cursor)}`);
+      expect([answer.status, ((await answer.json()) as { error: { code: string } }).error.code]).toEqual([400, code]);
+    }
   });
 });
