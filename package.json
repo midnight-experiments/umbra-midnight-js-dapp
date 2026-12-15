@@ -17,7 +17,8 @@
     "test": "vitest run",
     "shim:check": "node scripts/check-shim.mjs",
     "compile:counter": "compact compile +0.36.1 contracts/counter/counter.compact contracts/counter/managed",
-    "check:browser": "node scripts/check-browser.mjs"
+    "check:browser": "node scripts/check-browser.mjs",
+    "provider:smoke": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/provider-smoke.ts"
   },
   "dependencies": {
     "@midnight-ntwrk/compact-runtime": "0.21.0",

@@ -69,6 +69,7 @@ export class MockUmbraDB {
   readonly blocks: Block[] = [];
   readonly transactions: Tx[] = [];
   readonly states = new Map<string, StateRow[]>();
+  /** Deploys, answered at logical segment 0: a deploy applies in the guaranteed segment. */
   readonly deploys = new Map<string, Deploy>();
   readonly events = new Map<string, MockEvent[]>();
   /** A contract's log sites the server could not read, by height: counted in `unresolvedSites`. */
@@ -232,7 +233,7 @@ export class MockUmbraDB {
         const block = this.blocks[d.height] as Block;
         return answer(200, {
           ...read,
-          deploy: { height: String(d.height), blockHash: block.hash, blockTime: block.time, txIndex: d.txIndex, txHash: d.txHash, outcome: d.outcome, segment: 1 },
+          deploy: { height: String(d.height), blockHash: block.hash, blockTime: block.time, txIndex: d.txIndex, txHash: d.txHash, outcome: d.outcome, segment: 0 },
         });
       }
 
