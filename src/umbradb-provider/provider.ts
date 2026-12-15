@@ -87,6 +87,8 @@ class Provider implements UmbraDBPublicDataProvider {
   readonly #keptDeploys = new Map<string, KeptSubmission>();
   readonly #hashes = new Map<string, number>();
   #head: { readonly head: Head; readonly at: number } | undefined;
+  /** The highest block any answer has shown; a remembered head below it is not reused. */
+  #seenHeight = -1;
 
   constructor(config: UmbraDBProviderConfig) {
     const fetchImpl = config.fetch ?? ((input: string, init?: RequestInit) => globalThis.fetch(input, init));
@@ -97,13 +99,23 @@ class Provider implements UmbraDBPublicDataProvider {
   }
 
   #know(hash: string, height: number): void {
+    this.#seen(height);
     this.#hashes.delete(hash);
     this.#hashes.set(hash, height);
     if (this.#hashes.size > KNOWN_HASHES) this.#hashes.delete(this.#hashes.keys().next().value as string);
   }
 
+  #seen(height: number): void {
+    if (height > this.#seenHeight) this.#seenHeight = height;
+  }
+
+  /**
+   * The server's head, reusing one read at most `maxAgeMs` ago unless a later answer showed a higher block: a call
+   * built right after its own deploy's record must not be pinned below the deploy.
+   */
   async #readHead(maxAgeMs: number): Promise<Head | null> {
-    if (this.#head !== undefined && Date.now() - this.#head.at <= maxAgeMs) return this.#head.head;
+    const remembered = this.#head;
+    if (remembered !== undefined && Date.now() - remembered.at <= maxAgeMs && remembered.head.height >= this.#seenHeight) return remembered.head;
     const head = await this.#routes.head();
     if (head !== null) {
       this.#head = { head, at: Date.now() };
@@ -254,7 +266,9 @@ class Provider implements UmbraDBPublicDataProvider {
       async () => {
         const answer = await this.#routes.transaction(kept.hash);
         const row = answer.rows.find((r) => r.height > kept.headHeight);
-        return row === undefined ? undefined : buildRecord(row, { kept }, operation);
+        if (row === undefined) return undefined;
+        this.#seen(row.height);
+        return buildRecord(row, { kept }, operation);
       },
       this.#pollIntervalMs,
       { operation, target, maxWaitMs },
@@ -290,6 +304,7 @@ class Provider implements UmbraDBPublicDataProvider {
             `the deploy of ${plainHex(address)} is at height ${deploy.height}, index ${deploy.txIndex}, but the transaction route has no such row for ${deploy.txHash}`,
           );
         }
+        this.#seen(row.height);
         return buildRecord(row, { txHash: deploy.txHash }, "watchForDeployTxData");
       },
       this.#pollIntervalMs,

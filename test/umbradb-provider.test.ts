@@ -275,6 +275,18 @@ describe("records of transactions", () => {
     expect(mock.requestsTo("/mod-contracts/v1/deploy")).toEqual([]);
   });
 
+  it("reads the head again after a record shows a higher block, even within 1,000 ms of the last head read", async () => {
+    const p = provider();
+    const deploy = deployTransaction();
+    const txId = await p.keepSubmissions(innerProvider()).submitTx(deploy.handle);
+    mock.mine();
+    mock.addTransaction({ hash: `0x${deploy.hash}`, height: 11, txIndex: 0, outcome: "success", segments: null });
+    expect((await p.watchForTxData(txId)).blockHeight).toBe(11);
+    // A call built right after the record pins the block it reads: it must not be the head read before the submission.
+    expect((await p.queryBlock())?.height).toBe(11);
+    expect(mock.requestsTo("/mod-chain/v1/head")).toHaveLength(2);
+  });
+
   it("gives a record without tx after a reload, from the deploy and transaction routes", async () => {
     const deploy = deployTransaction();
     const wire = `0x${deploy.address}`;
