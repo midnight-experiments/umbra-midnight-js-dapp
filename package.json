@@ -18,7 +18,9 @@
     "shim:check": "node scripts/check-shim.mjs",
     "compile:counter": "compact compile +0.36.1 contracts/counter/counter.compact contracts/counter/managed",
     "check:browser": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/check-browser.mjs",
-    "provider:smoke": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/provider-smoke.ts"
+    "provider:smoke": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/provider-smoke.ts",
+    "run:preprod": "node scripts/run-preprod.mjs",
+    "run:preprod:rehearse": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/run-preprod.mjs --rehearse"
   },
   "dependencies": {
     "@midnight-ntwrk/compact-runtime": "0.21.0",
