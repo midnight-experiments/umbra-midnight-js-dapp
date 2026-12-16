@@ -1,0 +1,347 @@
+<!doctype html>
+<!--
+  A stand-in for the Umbra web client's connector page, served by the run driver's rehearsal only. It speaks the
+  connector bridge protocol (src/connector-shim/protocol.ts) and draws the same elements the real page draws: the words
+  field, the status line (`#wallet-status`: "Opening the wallet…", "Syncing: …", then "Synced: …"), and approvals whose
+  buttons work only after the frame has been visible and uncovered for 500 ms (IntersectionObserver with
+  trackVisibility). It reads the wallet's Config from the same local storage key.
+  Balancing and submitting are done by the rehearsal server (/fake/*); proofs are empty. On purpose it logs the words it
+  was given to its console, so the driver's redaction of the frame's console is exercised.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fake connector</title>
+    <style>
+      body { margin: 0; font: 14px system-ui, sans-serif; background: #15151f; color: #eee; }
+      main { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+      .card { background: #23233a; padding: 20px; width: 520px; border-radius: 8px; }
+      .secret { width: 100%; -webkit-text-security: disc; }
+      .secret.shown { -webkit-text-security: none; }
+      .bad { color: #f88; }
+      .dim { opacity: 0.8; }
+    </style>
+  </head>
+  <body>
+    <div id="connector" class="app"></div>
+    <script type="module">
+      const CHANNEL = "umbra-dapp-connector";
+      const VERSION = 1;
+      const ADDRESSES = __ADDRESSES__;
+      const EMPTY_PROOF = new Uint8Array([...new TextEncoder().encode("midnight:proof[v5]:"), 0]);
+      const CONFIG_KEY = "umbra-wallet-config";
+      const config = (() => {
+        try {
+          return { server: "", network: "preprod", node: "", proving: "page", ...JSON.parse(localStorage.getItem(CONFIG_KEY) ?? "{}") };
+        } catch {
+          return { network: "preprod" };
+        }
+      })();
+      const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+      const root = document.getElementById("connector");
+      const main = document.createElement("main");
+      const screen = document.createElement("section");
+      screen.className = "card";
+      screen.hidden = true;
+      main.append(screen);
+      root.append(main);
+
+      let parentOrigin;
+      const post = (message, transfer = []) => parent.postMessage({ channel: CHANNEL, version: VERSION, ...message }, parentOrigin ?? "*", transfer);
+      const notice = (n) => post({ notice: n });
+
+      // ── screens ────────────────────────────────────────────────────────────────────────────────────────────────
+      let words; // { problem, resolve }
+      let approval; // { title, origin, lines, armed, resolve }
+      let busy = "";
+
+      const draw = () => {
+        if (approval !== undefined) {
+          const { title, origin, lines, armed } = approval;
+          screen.hidden = false;
+          screen.innerHTML = `<h2>${esc(title)}</h2>
+            <p><span class="mono break">${esc(origin)}</span></p>
+            ${lines.map((l) => `<p class="small">${esc(l)}</p>`).join("")}
+            <div class="actions">
+              <button class="primary" type="button" data-action="approve" ${armed ? "" : "disabled"}>Approve</button>
+              <button type="button" data-action="refuse" ${armed ? "" : "disabled"}>Refuse</button>
+            </div>
+            <p class="dim small">Umbra web client on ${esc(location.host)}, ${esc(config.network)}. <button class="link small" type="button" data-action="logout">Log out</button></p>`;
+          return;
+        }
+        if (words !== undefined) {
+          if (document.getElementById("secret") !== null && screen.dataset.problem === words.problem) return;
+          screen.dataset.problem = words.problem;
+          screen.hidden = false;
+          screen.innerHTML = `<h2>Open your wallet</h2>
+            <p class="dim small">A page asks to connect to the Umbra web client. Type your wallet's words.</p>
+            <label for="secret">Mnemonic (12 to 24 words)</label>
+            <div class="secret-box">
+              <textarea id="secret" class="secret" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+              <button class="ghost small eye" type="button" data-action="words-eye" aria-label="Show the words" aria-pressed="false">eye</button>
+            </div>
+            <div class="actions">
+              <button class="primary" type="button" data-action="words-ok">OK</button>
+              <button type="button" data-action="words-cancel">Cancel</button>
+            </div>
+            ${words.problem === "" ? "" : `<p class="bad">${esc(words.problem)}</p>`}
+            <p class="dim small">Server ${esc(config.server)} on ${esc(config.network)}.</p>`;
+          document.getElementById("secret").focus();
+          return;
+        }
+        delete screen.dataset.problem;
+        screen.hidden = busy === "";
+        screen.innerHTML = busy === "" ? "" : `<p class="small" id="wallet-status">${esc(busy)}</p>`;
+      };
+
+      // The buttons of an approval work once the screen has been visible and uncovered for 500 ms with it on.
+      let armTimer;
+      const observer =
+        typeof IntersectionObserverEntry !== "undefined" && "isVisible" in IntersectionObserverEntry.prototype
+          ? new IntersectionObserver(
+              (entries) => {
+                const last = entries.at(-1);
+                clearTimeout(armTimer);
+                if (approval === undefined) return;
+                approval.armed = false;
+                if (last.isIntersecting && last.isVisible === true) {
+                  armTimer = setTimeout(() => {
+                    if (approval !== undefined) {
+                      approval.armed = true;
+                      draw();
+                    }
+                  }, 500);
+                }
+                draw();
+              },
+              { threshold: [1], trackVisibility: true, delay: 100 },
+            )
+          : undefined;
+      window.__fakeVisibilityTracked = observer !== undefined;
+
+      const askWords = (problem) =>
+        new Promise((resolve) => {
+          words = { problem, resolve };
+          draw();
+        });
+
+      const approve = (origin, title, lines) =>
+        new Promise((resolve) => {
+          approval = { title, origin, lines, armed: observer === undefined, resolve };
+          draw();
+          observer?.unobserve(screen);
+          observer?.observe(screen);
+        });
+
+      screen.addEventListener("click", (event) => {
+        const target = event.target.closest("[data-action]");
+        switch (target?.dataset.action) {
+          case "approve":
+          case "refuse": {
+            if (approval === undefined || !approval.armed) return;
+            const { resolve } = approval;
+            approval = undefined;
+            clearTimeout(armTimer);
+            observer?.unobserve(screen);
+            draw();
+            resolve(target.dataset.action === "approve");
+            break;
+          }
+          case "words-ok": {
+            const field = document.getElementById("secret");
+            const secret = field?.value ?? "";
+            if (secret.trim() === "") {
+              words.problem = "Type your wallet's words.";
+              draw();
+              return;
+            }
+            field.value = "";
+            const { resolve } = words;
+            words = undefined;
+            draw();
+            resolve(secret);
+            break;
+          }
+          case "words-cancel": {
+            const { resolve } = words;
+            words = undefined;
+            draw();
+            resolve(undefined);
+            break;
+          }
+        }
+      });
+
+      // ── a worker that holds memory for a while, standing for the sync's and the prover's ─────────────────────
+      const holdMemory = (megabytes, ms, nested = false) =>
+        new Promise((resolve) => {
+          const worker = new Worker(nested ? "/fake-worker.js?nest" : "/fake-worker.js");
+          worker.onmessage = () => {
+            worker.terminate();
+            resolve();
+          };
+          worker.postMessage({ pages: Math.ceil((megabytes * 1024 * 1024) / 65536), ms });
+        });
+
+      // ── the bridge ─────────────────────────────────────────────────────────────────────────────────────────────
+      class Refusal extends Error {
+        constructor(code, reason) {
+          super(reason);
+          this.code = code;
+          this.reason = reason;
+        }
+      }
+      let open = false;
+      let connected = false;
+      const returned = new Set();
+      const handles = new Map();
+      let nextHandle = 1;
+      let nextAsk = 1;
+      const asks = new Map();
+      const askMaterial = (keyMaterial, call, location) =>
+        new Promise((resolve, reject) => {
+          const ask = nextAsk++;
+          asks.set(ask, { resolve, reject });
+          post({ ask, handle: keyMaterial, call, location });
+        });
+      const server = async (path, body) => {
+        const answer = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const json = await answer.json();
+        if (!answer.ok) throw new Refusal(json.code ?? "InternalError", json.reason ?? "the rehearsal server failed");
+        return json;
+      };
+      const circuitOf = (location) => /\/(\w+)\?vk=/.exec(location)?.[1] ?? location;
+
+      const methods = {
+        connect: async ([networkId], origin) => {
+          if (networkId !== config.network) throw new Refusal("InvalidRequest", `the dApp asks for the network ${networkId}, and the wallet is set to ${config.network}`);
+          notice("show");
+          try {
+            if (!open) {
+              const secret = await askWords("");
+              if (secret === undefined) throw new Refusal("Rejected", "the user closed the wallet without opening it");
+              // Deliberate leaks, for the driver's console redaction.
+              console.log(`fake connector: opening the wallet with ${secret}`);
+              console.warn(`fake connector: a run of it: ${secret.split(/\s+/).slice(3, 7).join(" ")}`);
+              busy = "Opening the wallet…";
+              draw();
+              const sync = holdMemory(192, 4000);
+              const started = performance.now();
+              for (const [i, phase] of ["Reading the commitments file", "Scanning for this wallet's coins", "Reading the coins", "Reading the Dust's paths in the tree"].entries()) {
+                busy = `Syncing: ${phase} (step ${i + 1} of 4).`;
+                draw();
+                await new Promise((r) => setTimeout(r, 1200));
+              }
+              await sync;
+              busy = `Synced: first sync in ${((performance.now() - started) / 1000).toFixed(1)} s, 5.7 MB received in 25 requests. 2 Dust chains.`;
+              draw();
+              open = true;
+              console.info("fake connector: first sync done");
+            }
+            const ok = await approve(origin, "Connect", [
+              `${origin} asks to connect to this wallet on ${config.network}.`,
+              "It will see the wallet's addresses and balances, and ask again before each transaction.",
+            ]);
+            if (!ok) throw new Refusal("Rejected", "the user refused: connect");
+            connected = true;
+          } finally {
+            notice("hide");
+          }
+        },
+        getConnectionStatus: () => (connected ? { status: "connected", networkId: config.network } : { status: "disconnected" }),
+        hintUsage: () => undefined,
+        getShieldedAddresses: () => ADDRESSES,
+        getDustAddress: () => ({ dustAddress: "mn_dust_preprod1fakefakefakefakefakefakefakefakefakefakefakefake" }),
+        getDustBalance: () => ({ cap: 5_000_000_000_000_000_000n, balance: 4_000_000_000_000_000_000n }),
+        getShieldedBalances: () => ({}),
+        getConfiguration: () => ({ indexerUri: `${config.server}/api/v4/graphql`, indexerWsUri: `${config.server}/api/v4/graphql`, substrateNodeUri: config.node, networkId: config.network }),
+        getProvingProvider: ([handle]) => {
+          const provingProvider = `pp-${nextHandle++}`;
+          handles.set(provingProvider, handle.keyMaterial);
+          return { provingProvider };
+        },
+        check: async ([pp, preimage, location]) => {
+          await askMaterial(handles.get(pp), "getZKIR", location);
+          return Array.from({ length: preimage.length }, () => undefined);
+        },
+        prove: async ([pp, , location]) => {
+          const started = performance.now();
+          const circuit = circuitOf(location);
+          console.info(`fake connector: proving ${circuit}`);
+          let bytes = 0;
+          for (const call of ["getProverKey", "getVerifierKey", "getZKIR"]) bytes += (await askMaterial(handles.get(pp), call, location)).byteLength;
+          await holdMemory(Math.max(64, Math.round((2 * bytes) / 1048576)), 2500, true);
+          console.info(`fake connector: proved ${circuit} in ${Math.round(performance.now() - started)} ms, memory ${2 * bytes} bytes`);
+          return EMPTY_PROOF.slice();
+        },
+        balanceUnsealedTransaction: async ([tx], origin) => {
+          const review = await server("/fake/review", { tx });
+          notice("show");
+          let ok;
+          try {
+            ok = await approve(origin, "Balance a transaction", [
+              `${origin} asks this wallet to pay the fee of a transaction it built, and to hand it back unsubmitted.`,
+              ...review.deploys.map((a) => `Deploys the contract ${a}.`),
+              ...review.calls.map((c) => `Calls ${c.entryPoint} on the contract ${c.address}.`),
+              "The fee is 0.412345 DUST, paid from this wallet. No other token leaves this wallet or comes back to it.",
+            ]);
+          } finally {
+            notice("hide");
+          }
+          if (!ok) throw new Refusal("Rejected", "the user refused: balance a transaction");
+          const balanced = await server("/fake/balance", { tx });
+          returned.add(balanced.tx);
+          return { tx: balanced.tx };
+        },
+        submitTransaction: async ([tx], origin) => {
+          if (!returned.has(tx)) {
+            notice("show");
+            try {
+              if (!(await approve(origin, "Submit a transaction", [`${origin} asks to submit a transaction that this wallet did not build for it.`]))) {
+                throw new Refusal("Rejected", "the user refused: submit a transaction");
+              }
+            } finally {
+              notice("hide");
+            }
+          }
+          await server("/fake/submit", { tx });
+        },
+      };
+
+      window.addEventListener("message", (event) => {
+        if (event.source !== parent) return;
+        const data = event.data;
+        if (typeof data !== "object" || data === null || data.channel !== CHANNEL || data.version !== VERSION) return;
+        parentOrigin ??= event.origin;
+        if (event.origin !== parentOrigin) return;
+        if (typeof data.ask === "number") {
+          const waiting = asks.get(data.ask);
+          asks.delete(data.ask);
+          if ("error" in data) waiting?.reject(new Refusal(data.error.code, data.error.reason));
+          else waiting?.resolve(data.result);
+          return;
+        }
+        if (typeof data.id !== "number") return;
+        const reply = (body, transfer) => post({ id: data.id, ...body }, transfer);
+        const handler = methods[data.method];
+        Promise.resolve()
+          .then(() => {
+            if (handler === undefined) throw new Refusal("InvalidRequest", `${data.method} is not implemented by the Umbra web client yet`);
+            if (!["connect", "getConnectionStatus", "hintUsage"].includes(data.method) && !connected) throw new Refusal("Disconnected", "the wallet is not connected to this page: call connect first");
+            return handler(data.args ?? [], event.origin);
+          })
+          .then(
+            (result) => reply({ result }, result instanceof Uint8Array ? [result.buffer] : []),
+            (error) => {
+              const code = error instanceof Refusal ? error.code : "InternalError";
+              const reason = error instanceof Refusal ? error.reason : String(error?.message ?? error);
+              reply({ error: { code, reason, message: reason } });
+            },
+          );
+      });
+
+      parent.postMessage({ channel: CHANNEL, version: VERSION, notice: "ready" }, "*");
+    </script>
+  </body>
+</html>

@@ -1,0 +1,159 @@
+{
+  "manifest-version": "1",
+  "compiler-version": "0.36.1",
+  "compiler-commit": "7fa3a117c5e7efe9d2c51da04263e5f0b3509144",
+  "language-version": "0.28.0",
+  "runtime-version": "0.21.0",
+  "compiler": {
+    "type": "directory",
+    "contract-info.json": {
+      "type": "file",
+      "size": 9444,
+      "hash": "37d26cbd27189a14d939de382610c1c8f4445881722c2baf1596d12262dd1a03"
+    }
+  },
+  "contract": {
+    "type": "directory",
+    "index.d.ts": {
+      "type": "file",
+      "size": 6538,
+      "hash": "5e0717722ae560dd8b9b09abd8e5852cb2f6e43e855c5bfad9a31c33a1e2fb7d"
+    },
+    "index.js": {
+      "type": "file",
+      "size": 203076,
+      "hash": "05ca1d35383f22af11e4cfb5b526a4621fa7d6a9dc74c80b7e5c267272d1d806"
+    },
+    "index.js.map": {
+      "type": "file",
+      "size": 8820,
+      "hash": "ce28ba21a61c9d5d2268db45d9345712fc0b9db33844a7b111e6ddf0d1b0731e"
+    }
+  },
+  "zkir": {
+    "type": "directory",
+    "clearMemos.bzkir": {
+      "type": "file",
+      "size": 1475,
+      "hash": "88d3ccb5b89d14f24d6a167482234f41e1b7c4971a089d8e55cbe3e069ca3878"
+    },
+    "clearMemos.zkir": {
+      "type": "file",
+      "size": 4769,
+      "hash": "11992cdd762117eb6695a87cced4ed5c29e2c0acb8cd7b47d18a982e5a3c07f0"
+    },
+    "mint.bzkir": {
+      "type": "file",
+      "size": 4998,
+      "hash": "03018e4113532cc2024328be5327f1edeb569fc54f0a1a1e3eaf38271a97991a"
+    },
+    "mint.zkir": {
+      "type": "file",
+      "size": 13674,
+      "hash": "197c439cb63c668563188ca97c95b554c826183fd36b8cf0fb160b8f54b0b059"
+    },
+    "publishMetadata.bzkir": {
+      "type": "file",
+      "size": 15121,
+      "hash": "4906003a9742f35d1c15eed43c041704538abc2e6ef012025400e3a309ee0916"
+    },
+    "publishMetadata.zkir": {
+      "type": "file",
+      "size": 56738,
+      "hash": "06c8f0c253084f06047d5227f6b498fcab3d6b5dbdc2ec4ac1e4adf81a482683"
+    },
+    "register.bzkir": {
+      "type": "file",
+      "size": 2015,
+      "hash": "8ab1e757c19def61d8e9ff39dffb92cd3aafb9b625a460844c93d6312e51bd00"
+    },
+    "register.zkir": {
+      "type": "file",
+      "size": 4716,
+      "hash": "4341ffb1e72604bbb8108b5453aff54915dfa80c3c5dc81290178409bf4b17fd"
+    },
+    "sweep.bzkir": {
+      "type": "file",
+      "size": 3009,
+      "hash": "1f36c48ce160f631a527576311438cfd2132a81d0f6fbdbf4163e7c562f9bdfd"
+    },
+    "sweep.zkir": {
+      "type": "file",
+      "size": 6266,
+      "hash": "d0ae945b67d61f77fd4351c9fdd6259f8199254e52a0cd8908c178c3e80e3dfc"
+    },
+    "transfer.bzkir": {
+      "type": "file",
+      "size": 7704,
+      "hash": "ccde9d714bd83c31a1e03b3d8f99865fb179aaa2da630521d9ec290921221e73"
+    },
+    "transfer.zkir": {
+      "type": "file",
+      "size": 20898,
+      "hash": "dae659bc5b70d9f23742891441a66aaff21b478c7e9e3ca8457daac69e86ab31"
+    }
+  },
+  "keys": {
+    "type": "directory",
+    "clearMemos.prover": {
+      "type": "file",
+      "size": 12327011,
+      "hash": "5410189ed8df009ab047959546bfd407a1c65b0762028292ce4966184a0f7de1"
+    },
+    "clearMemos.verifier": {
+      "type": "file",
+      "size": 2313,
+      "hash": "f453a1cf969afc2da2953e1e62f94da397041ddbc01d2821780264a48530fc1f"
+    },
+    "mint.prover": {
+      "type": "file",
+      "size": 49292838,
+      "hash": "10d953639dbebd678d92b430c69a8744987acf705c6e883c9549d6069dc143c5"
+    },
+    "mint.verifier": {
+      "type": "file",
+      "size": 2313,
+      "hash": "cf8a0ca9a79bfd39ee69b9f79231dae51dabbd31295a6b40015352b9a4801aeb"
+    },
+    "publishMetadata.prover": {
+      "type": "file",
+      "size": 180374561,
+      "hash": "1fdc41276307617f0b735bdcb840a7e3666dfed9552a44a4fb0d89a4e82aea30"
+    },
+    "publishMetadata.verifier": {
+      "type": "file",
+      "size": 2121,
+      "hash": "51749734fe917692b7651c966c043d98459fcd322e99b1072bc91ac45e5c275e"
+    },
+    "register.prover": {
+      "type": "file",
+      "size": 12327551,
+      "hash": "7fdeb9d2a04b9f5466ebb890f38f6035d11cd92e46f690af63d501c8764fb9b3"
+    },
+    "register.verifier": {
+      "type": "file",
+      "size": 2313,
+      "hash": "604144aea28ca5a09de6fcee9f896f106a7cabdbe1794b22dca575044a40b91a"
+    },
+    "sweep.prover": {
+      "type": "file",
+      "size": 12328545,
+      "hash": "e18b1670602a7c2d16dcfd0692ee633df9d9227aa0dac181ab38bd53017d463e"
+    },
+    "sweep.verifier": {
+      "type": "file",
+      "size": 2313,
+      "hash": "612d5b589dbc20cd5c5a932886b15ac6cf94635088845328fd2e02366de8267f"
+    },
+    "transfer.prover": {
+      "type": "file",
+      "size": 98578616,
+      "hash": "1599b8d8685c4bbb6cc08f790db6d08fdd567e5d1553ae97d4579bb3c9476ef8"
+    },
+    "transfer.verifier": {
+      "type": "file",
+      "size": 2313,
+      "hash": "385d8bd38835dc99ca0e0993f5095f5b5767fd88343d31c6979aff4448ded39f"
+    }
+  }
+}

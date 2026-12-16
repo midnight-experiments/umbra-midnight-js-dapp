@@ -275,6 +275,38 @@ describe("records of transactions", () => {
     expect(mock.requestsTo("/mod-contracts/v1/deploy")).toEqual([]);
   });
 
+  it("follows a wallet-balanced transaction by any of its identifiers, the wallet's fee intent's included", async () => {
+    const ttl = new Date(Date.now() + 3_600_000);
+    /** A deploy's intent at `dappSegment` merged with an empty intent at `feeSegment`, as a wallet balances it. */
+    const balanced = (dappSegment: number, feeSegment: number) => {
+      const atSegment = (tx: ReturnType<typeof Transaction.fromParts>, segment: number) => {
+        tx.intents = new Map([[segment, tx.intents!.get(1)!]]);
+        return tx;
+      };
+      const dapp = atSegment(Transaction.fromParts("undeployed", undefined, undefined, Intent.new(ttl).addDeploy(new ContractDeploy(stateWith(1n)))), dappSegment);
+      const fee = atSegment(Transaction.fromParts("undeployed", undefined, undefined, Intent.new(ttl)), feeSegment);
+      return dapp.merge(fee).mockProve();
+    };
+    // A deploy (segment 1, the fee at 2) and a call's shape (segment 2 up, the fee at 1).
+    for (const [dappSegment, feeSegment] of [[1, 2], [7, 1]] as const) {
+      const tx = balanced(dappSegment, feeSegment);
+      expect([...tx.intents!.keys()].sort((x, y) => x - y)).toEqual([...new Set([1, dappSegment, feeSegment])].sort((x, y) => x - y));
+      const ids = tx.identifiers();
+      expect(ids).toHaveLength(2);
+      for (const id of ids) {
+        const p = provider();
+        const inner = { supportedEras: ["v9"] as const, submitTx: vi.fn(async () => id) };
+        const handle = LedgerTransaction.fromBytes("v9", "Finalized", tx.serialize());
+        expect(await p.keepSubmissions(inner as unknown as MidnightProvider).submitTx(handle)).toBe(id);
+        const height = mock.mine();
+        mock.addTransaction({ hash: `0x${tx.transactionHash()}`, height, txIndex: 0, outcome: "success", segments: null });
+        const record = await p.watchForTxData(id);
+        expect([record.txId, record.txHash, record.blockHeight, record.tx]).toEqual([id, tx.transactionHash(), height, handle]);
+        expect(record.identifiers).toEqual(ids);
+      }
+    }
+  });
+
   it("reads the head again after a record shows a higher block, even within 1,000 ms of the last head read", async () => {
     const p = provider();
     const deploy = deployTransaction();

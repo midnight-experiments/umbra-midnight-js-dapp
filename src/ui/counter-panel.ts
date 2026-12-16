@@ -31,6 +31,7 @@ export const counterPanel = (log: StepLog, settings: Settings, store: KeyValueSt
     const contractAddress = next.deployTxData.public.contractAddress;
     address.value = contractAddress;
     attached.value = contractAddress;
+    attached.dataset["ok"] = "true";
     rememberContract(store, settings, CONTRACT, contractAddress);
     return contractAddress;
   };
@@ -88,13 +89,17 @@ export const counterPanel = (log: StepLog, settings: Settings, store: KeyValueSt
       "div",
       { class: "row" },
       actionButton("increment", call("increment", (c) => c.callTx.increment()), { id: "counter-increment" }),
-      " ",
-      actionButton("decrement", decrement, { id: "counter-decrement" }),
-      " by ",
-      amount,
-      " ",
-      actionButton("reset", call("reset", (c) => c.callTx.reset()), { id: "counter-reset" }),
+      h("span", { class: "hint" }, " adds 1; the circuit takes no amount"),
     ),
+    h(
+      "div",
+      { class: "row" },
+      actionButton("decrement", decrement, { id: "counter-decrement" }),
+      h("label", { for: "counter-amount" }, " by "),
+      amount,
+      h("span", { class: "hint" }, " the amount is for decrement only"),
+    ),
+    h("div", { class: "row" }, actionButton("reset", call("reset", (c) => c.callTx.reset()), { id: "counter-reset" })),
     h("div", { class: "row" }, "round: ", round, " ", actionButton("Read", showRound, { id: "counter-read" })),
   );
 
@@ -104,6 +109,7 @@ export const counterPanel = (log: StepLog, settings: Settings, store: KeyValueSt
       session = next;
       handle = undefined;
       attached.value = "none";
+      attached.dataset["ok"] = "false";
       round.value = "–";
     },
   };

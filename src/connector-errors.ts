@@ -5,6 +5,8 @@
 
 import type { APIError, ConnectedAPI, KeyMaterialProvider, ProvingProvider } from "@midnightntwrk/dapp-connector-api";
 
+import { circuitOf } from "./proving.js";
+
 export type ConnectorFailure = {
   /** Increases by one per failure, so a caller can ask for the failures after a mark. */
   readonly seq: number;
@@ -15,7 +17,8 @@ export type ConnectorFailure = {
   readonly message: string;
 };
 
-export type ConnectorCall = { readonly method: string; readonly ms: number; readonly failed: boolean };
+/** A finished connector call; `circuit` for the proving provider's `check` and `prove` of a contract circuit. */
+export type ConnectorCall = { readonly method: string; readonly ms: number; readonly failed: boolean; readonly circuit?: string };
 
 /** A connector error: an `Error`-like value told apart by `type`, as the connector API defines it. */
 export const isConnectorError = (error: unknown): error is APIError =>
@@ -67,24 +70,34 @@ export class ConnectorErrorLog {
 }
 
 const recording =
-  <A extends unknown[], R>(log: ConnectorErrorLog, method: string, call: (...args: A) => Promise<R>) =>
+  <A extends unknown[], R>(log: ConnectorErrorLog, method: string, call: (...args: A) => Promise<R>, circuitOfArgs?: (...args: A) => string | undefined) =>
   async (...args: A): Promise<R> => {
+    const circuit = circuitOfArgs?.(...args);
+    const done = (failed: boolean): void => log.called({ method, ms: performance.now() - started, failed, ...(circuit === undefined ? {} : { circuit }) });
     const started = performance.now();
     try {
       const result = await call(...args);
-      log.called({ method, ms: performance.now() - started, failed: false });
+      done(false);
       return result;
     } catch (error) {
       log.record(method, error);
-      log.called({ method, ms: performance.now() - started, failed: true });
+      done(true);
       throw error;
     }
   };
 
 const recordingProvingProvider = (provider: ProvingProvider, log: ConnectorErrorLog): ProvingProvider => ({
-  check: recording(log, "check", (preimage: Uint8Array, keyLocation: string) => provider.check(preimage, keyLocation)),
-  prove: recording(log, "prove", (preimage: Uint8Array, keyLocation: string, overwriteBindingInput?: bigint) =>
-    provider.prove(preimage, keyLocation, overwriteBindingInput),
+  check: recording(
+    log,
+    "check",
+    (preimage: Uint8Array, keyLocation: string) => provider.check(preimage, keyLocation),
+    (_, keyLocation) => circuitOf(keyLocation),
+  ),
+  prove: recording(
+    log,
+    "prove",
+    (preimage: Uint8Array, keyLocation: string, overwriteBindingInput?: bigint) => provider.prove(preimage, keyLocation, overwriteBindingInput),
+    (_, keyLocation) => circuitOf(keyLocation),
   ),
 });
 

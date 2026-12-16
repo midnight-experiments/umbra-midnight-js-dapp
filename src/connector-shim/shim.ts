@@ -65,7 +65,7 @@ export interface ShimOptions {
   readonly walletUrl: string;
   /** The page's window; by default the global one. */
   readonly window?: ShimWindow;
-  /** Adds the wallet's frame to the page; by default a hidden iframe over the whole viewport, in `document.body`. */
+  /** Adds the wallet's frame to the page; by default a hidden iframe in the top right corner of the window, in `document.body`. */
   readonly createFrame?: (url: string) => WalletFrame;
 }
 
@@ -77,13 +77,27 @@ export interface Shim {
   close(): void;
 }
 
-/** A hidden iframe over the whole viewport. `allow` is set before the frame navigates, when its policy is taken. */
+/**
+ * A hidden iframe placed as a wallet's popup: a panel in the top right corner of the window, over the page, which
+ * stays readable and usable beside it. `allow` is set before the frame navigates, when its policy is taken.
+ */
 function iframe(url: string): WalletFrame {
   const frame = document.createElement("iframe");
   frame.setAttribute("allow", "cross-origin-isolated");
   frame.title = WALLET_NAME;
   frame.hidden = true;
-  Object.assign(frame.style, { position: "fixed", inset: "0", width: "100%", height: "100%", border: "0", zIndex: "2147483647", colorScheme: "normal" });
+  Object.assign(frame.style, {
+    position: "fixed",
+    top: "12px",
+    right: "12px",
+    width: "min(400px, calc(100vw - 24px))",
+    height: "min(620px, calc(100dvh - 24px))",
+    border: "0",
+    borderRadius: "18px",
+    boxShadow: "0 18px 48px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(128, 128, 128, 0.35)",
+    zIndex: "2147483647",
+    colorScheme: "normal",
+  });
   frame.src = url;
   document.body.append(frame);
   return frame;
@@ -100,6 +114,8 @@ export function installShim(options: ShimOptions): Shim {
   // Each "ready" notice starts a new generation: 0 until the first. A connection belongs to the generation it was made
   // in, and fails `Disconnected` once the wallet's page has loaded again.
   let generation = 0;
+  /** How each generation ended, by its number: a later call of one of its connections fails with that reason. */
+  const ended = new Map<number, string>();
   let markReady: () => void = () => {};
   const ready = new Promise<void>((resolve) => (markReady = resolve));
   let refusal: APIError | undefined;
@@ -125,7 +141,7 @@ export function installShim(options: ShimOptions): Shim {
     await ready;
     if (closed) throw disconnected("the shim was closed");
     if (refusal !== undefined) throw refusal;
-    if (owner !== undefined && owner !== generation) throw disconnected("the wallet's page loaded again since this connection was made: connect again");
+    if (owner !== undefined && owner !== generation) throw disconnected(ended.get(owner) ?? "the wallet's page loaded again since this connection was made: connect again");
     const id = nextId++;
     const { value, transfer } = withCopiedBytes(args);
     return new Promise((resolve, reject) => {
@@ -208,6 +224,7 @@ export function installShim(options: ShimOptions): Shim {
         refusal = undefined;
         if (generation > 0) failAll(disconnected("the wallet's page loaded again while the call waited: connect again"));
       }
+      ended.set(generation, "the wallet's page loaded again since this connection was made: connect again");
       keyMaterials.clear();
       generation += 1;
       markReady();
@@ -217,6 +234,7 @@ export function installShim(options: ShimOptions): Shim {
     if (data.notice === "disconnected") {
       // A new generation, as after a reload: the connections made before are over; a new `connect` starts one.
       failAll(disconnected("the wallet ended the connection (it was logged out): connect again"));
+      ended.set(generation, "the wallet ended the connection (it was logged out) since this connection was made: connect again");
       keyMaterials.clear();
       generation += 1;
       frame.hidden = true;

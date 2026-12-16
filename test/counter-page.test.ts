@@ -178,6 +178,37 @@ describe("the counter through a connector wallet", () => {
     expect(events.filter((e) => e.kind === "finalized").map((e) => (e.kind === "finalized" ? e.height : -1))).toEqual([3, 4, 5, 6, 7, 8]);
   });
 
+  it("follows a balanced deploy and call by the first identifier of the transaction the wallet balanced", async () => {
+    const events: SessionEvent[] = [];
+    const { session, providers } = await connectAndOpen({ standIn: wallet.initialAPI() }, "standIn", events);
+    const deployed = await deployCounter(providers);
+    await deployed.callTx.increment();
+    const submittedIds = events.flatMap((e) => (e.kind === "submitted" ? [e.txId] : []));
+
+    // The deploy holds segment 1: the wallet's intent goes to segment 2, and the deploy's identifier stays first.
+    const [deployBalance, callBalance] = wallet.balanced;
+    expect(deployBalance?.feeSegment).toBe(2);
+    expect(chain.submitted[0]!.intents && [...chain.submitted[0]!.intents.keys()].sort()).toEqual([1, 2]);
+    expect(submittedIds[0]).toBe(deployBalance?.identifiers[0]);
+    expect(deployed.deployTxData.public.txId).toBe(deployBalance?.identifiers[0]);
+    expect(deployed.deployTxData.public.txHash).toBe(chain.submitted[0]!.transactionHash());
+
+    // A call sits at a segment from 2 up: the wallet's intent takes segment 1. The balanced transaction's first
+    // identifier, the submission id, is the wallet's intent's or the call's (the ledger's order is not the segments').
+    expect(callBalance?.feeSegment).toBe(1);
+    const callSegments = [...(chain.submitted[1]!.intents?.keys() ?? [])].sort((x, y) => x - y);
+    expect(callSegments[0]).toBe(1);
+    expect(callSegments.length).toBe(2);
+    expect(callBalance?.identifiers).toHaveLength(2);
+    expect(submittedIds[1]).toBe(callBalance?.identifiers[0]);
+    // The provider kept that id and followed the submitted transaction by its hash to its record.
+    const record = await session.umbra.watchForTxData(submittedIds[1]!);
+    expect(record.txId).toBe(callBalance?.identifiers[0]);
+    expect(record.txHash).toBe(chain.submitted[1]!.transactionHash());
+    expect(record.status).toBe(SucceedEntirely);
+    expect(await readRound(session.umbra, deployed.deployTxData.public.contractAddress)).toBe(1n);
+  });
+
   describe("with blocks that come after the submission", () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -320,7 +351,7 @@ describe("a wallet that ends the connection", () => {
     expect(shim.frame.hidden).toBe(true);
     await expect(connected.getShieldedAddresses()).rejects.toMatchObject({ type: "DAppConnectorAPIError", code: "Disconnected" });
     expect(ended).toEqual([
-      "disconnected by the wallet (getShieldedAddresses: the wallet's page loaded again since this connection was made: connect again); connect again",
+      "disconnected by the wallet (getShieldedAddresses: the wallet ended the connection (it was logged out) since this connection was made: connect again); connect again",
     ]);
     // A second failure of the same ended session does not end it twice; the status is answered by the shim itself.
     await expect(connected.getDustBalance()).rejects.toMatchObject({ code: "Disconnected" });
@@ -391,7 +422,7 @@ describe("settings", () => {
 describe("the connector shim copy", () => {
   it("is the web client's protocol.ts and shim.ts at the commit SOURCE names", () => {
     // A drift guard by design: compares file bytes (as git blob ids) with the ids recorded at the copy.
-    expect(execFileSync("node", ["scripts/check-shim.mjs"], { encoding: "utf8" })).toContain("equal the web client's files at 8db7881");
+    expect(execFileSync("node", ["scripts/check-shim.mjs"], { encoding: "utf8" })).toContain("equal the web client's files at 0e2c0f6");
   });
 });
 

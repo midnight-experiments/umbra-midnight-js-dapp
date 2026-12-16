@@ -1,9 +1,10 @@
 // A DApp Connector 4.1 wallet that answers in-process, for tests: it records every call, asks the dApp's key material
-// provider for each circuit it proves, "proves" with empty proof bytes, binds without paying a fee, and hands each
-// submitted transaction to a callback that plays the chain. Each method can be made to fail once with a connector
-// error.
+// provider for each circuit it proves, "proves" with empty proof bytes, balances as the Umbra web client does (an intent
+// of its own merged in at the lowest segment the transaction leaves free, where the real wallet puts its Dust fee; here
+// the intent is empty), binds, and hands each submitted transaction to a callback that plays the chain. Each method can
+// be made to fail once with a connector error.
 
-import { type Binding, type Proof, type SignatureEnabled, Transaction, ZswapSecretKeys } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import { type Binding, CostModel, Intent, type Proof, type SignatureEnabled, Transaction, ZswapSecretKeys } from "@midnight-ntwrk/midnight-js-protocol/v9";
 import type { APIError, ConnectedAPI, ErrorCode, InitialAPI, KeyMaterialProvider, ProvingProvider } from "@midnightntwrk/dapp-connector-api";
 import { ShieldedAddress, ShieldedCoinPublicKey, ShieldedEncryptionPublicKey } from "@midnightntwrk/wallet-sdk-address-format";
 
@@ -13,9 +14,47 @@ export type WalletCall = { readonly method: string; readonly args: readonly unkn
 
 const toHex = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 const fromHex = (hex: string): Uint8Array => Uint8Array.from({ length: hex.length / 2 }, (_, i) => parseInt(hex.slice(i * 2, i * 2 + 2), 16));
+/** The wallet takes hex with or without `0x`, and answers without. */
+const fromWalletHex = (hex: string): Uint8Array => fromHex(hex.startsWith("0x") ? hex.slice(2) : hex);
+
+/** The lowest segment from 1 up that the transaction's intents leave free. */
+export const lowestFreeSegment = (tx: { intents?: Map<number, unknown> | undefined }): number => {
+  let segment = 1;
+  while (tx.intents?.has(segment) === true) segment += 1;
+  return segment;
+};
+
+/**
+ * The wallet's own intent at `segment`, proven: an empty intent stands for the Dust fee intent the real wallet adds.
+ * It holds no proof, so proving it asks the provider nothing.
+ */
+const feeIntentAt = async (networkId: string, segment: number) => {
+  const unproven = Transaction.fromParts(networkId, undefined, undefined, Intent.new(new Date(Date.now() + 3_600_000)));
+  const intent = unproven.intents?.get(1);
+  if (intent === undefined) throw new Error("Transaction.fromParts made no intent");
+  unproven.intents = new Map([[segment, intent]]);
+  const refuse = async (): Promise<never> => {
+    throw new Error("an empty intent has nothing to prove");
+  };
+  return unproven.prove({ check: refuse, prove: refuse, lookupKey: refuse }, CostModel.initialCostModel());
+};
 
 /** `Proof(vec![])` serialized with its tag, as the ledger reads a prover's answer. */
 const EMPTY_PROOF = new Uint8Array([...new TextEncoder().encode("midnight:proof[v5]:"), 0]);
+
+/**
+ * Balances a proven, unbound transaction (hex, with or without `0x`) as the wallet does, without the Dust: its own
+ * intent at the lowest free segment, merged, then bound. Answers hex without `0x`.
+ */
+export const balanceLikeTheWallet = async (networkId: string, hex: string) => {
+  const unbound = Transaction.deserialize("signature", "proof", "pre-binding", fromWalletHex(hex));
+  const feeSegment = lowestFreeSegment(unbound);
+  const merged = unbound.merge(await feeIntentAt(networkId, feeSegment)).bind();
+  return { tx: toHex(merged.serialize()), feeSegment, identifiers: merged.identifiers(), dappIdentifiers: unbound.identifiers() };
+};
+
+/** A submitted transaction (hex, with or without `0x`) as the chain takes it. */
+export const finalTransaction = (hex: string): FinalTransaction => Transaction.deserialize("signature", "proof", "binding", fromWalletHex(hex));
 
 export const connectorError =(code: ErrorCode, reason: string): APIError =>
   Object.assign(new Error(reason), { type: "DAppConnectorAPIError" as const, code, reason });
@@ -24,6 +63,8 @@ export class StandInWallet {
   readonly calls: WalletCall[] = [];
   /** Key material the wallet asked the dApp for, as `call(location)`. */
   readonly asks: string[] = [];
+  /** Per balanced transaction: the segment of the wallet's intent and the balanced transaction's identifiers. */
+  readonly balanced: { readonly feeSegment: number; readonly identifiers: readonly string[]; readonly dappIdentifiers: readonly string[] }[] = [];
   readonly #failures = new Map<string, APIError>();
   readonly #keys = ZswapSecretKeys.fromSeed(new Uint8Array(32).fill(7));
   #networkId: string | undefined;
@@ -116,12 +157,13 @@ export class StandInWallet {
       },
       balanceUnsealedTransaction: async (tx, options) => {
         this.#enter("balanceUnsealedTransaction", [tx, options]);
-        const unbound = Transaction.deserialize("signature", "proof", "pre-binding", fromHex(tx));
-        return { tx: toHex(unbound.bind().serialize()) };
+        const balanced = await balanceLikeTheWallet(networkId, tx);
+        this.balanced.push(balanced);
+        return { tx: balanced.tx };
       },
       submitTransaction: async (tx) => {
         this.#enter("submitTransaction", [tx]);
-        this.onSubmit(Transaction.deserialize("signature", "proof", "binding", fromHex(tx)));
+        this.onSubmit(finalTransaction(tx));
       },
       getConfiguration: async () => {
         this.#enter("getConfiguration", []);

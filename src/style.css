@@ -6,8 +6,55 @@
 
 body {
   margin: 0 auto;
-  max-width: 72rem;
+  max-width: 110rem;
   padding: 1rem;
+}
+
+/* The panels on the left, the log in a column on the right that stays in view while the panels scroll. */
+.layout {
+  align-items: start;
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 11fr) minmax(24rem, 9fr);
+}
+
+.main-col > .panel:first-child {
+  margin-top: 0;
+}
+
+/* The wallet's popup opens over the top of this column and leaves it where it is. */
+.layout .log-col {
+  display: flex;
+  flex-direction: column;
+  margin-top: 0;
+  max-height: calc(100vh - 2rem);
+  position: sticky;
+  top: 1rem;
+}
+
+/* A good state (a connected session, an attached contract) carries a check mark. */
+output[data-ok="true"]::before {
+  color: #2e7d32;
+  content: "✓ ";
+  font-weight: 700;
+}
+
+.with-button {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.with-button input {
+  flex: 1;
+  min-width: 0;
+}
+
+.test-result[data-reached="true"] {
+  color: #2e7d32;
+}
+
+.test-result[data-reached="false"] {
+  color: #c62828;
 }
 
 .panel {
@@ -62,9 +109,17 @@ output {
   font-family: ui-monospace, monospace;
   font-size: 0.85em;
   list-style: none;
+  margin: 0;
   max-height: 28rem;
   overflow: auto;
   padding: 0;
+}
+
+.log-col .log {
+  flex: 1;
+  font-size: 0.72em;
+  max-height: none;
+  min-height: 0;
 }
 
 .log li {
@@ -90,4 +145,50 @@ output {
 .log-details {
   margin: 0.25rem 0 0 6rem;
   white-space: pre-wrap;
+}
+
+/* One column on a narrow window: the log goes below the panels, and its newest line is kept in view in a bar. */
+.log-latest {
+  display: none;
+}
+
+@media (max-width: 60rem) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .layout .log-col {
+    margin-top: 1rem;
+    max-height: none;
+    position: static;
+  }
+
+  .log-col .log {
+    max-height: 28rem;
+  }
+
+  body {
+    padding-bottom: 3rem;
+  }
+
+  .log-latest:not([hidden]) {
+    background: Canvas;
+    border-top: 1px solid GrayText;
+    bottom: 0;
+    display: block;
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+    left: 0;
+    overflow: hidden;
+    padding: 0.5rem 1rem;
+    position: fixed;
+    right: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    z-index: 1;
+  }
+
+  .log-latest.log-failed {
+    border-top-color: #c62828;
+  }
 }

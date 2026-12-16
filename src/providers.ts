@@ -3,11 +3,11 @@
 //   publicDataProvider    the UmbraDB provider, on the page's own UmbraDB URL (never the wallet's indexerUri)
 //   midnightProvider      the connector's submission, wrapped by keepSubmissions so the provider can follow it
 //   walletProvider        the connector's balancing and shielded keys
-//   proofProvider         the connector's proving provider, given the contract's key material
+//   proofProvider         the connector's proving provider, given the contract's key material one artifact per ask
 //   zkConfigProvider      the contract's keys, ZKIR and compiler description, fetched over HTTP
 //   privateStateProvider  level on IndexedDB, encrypted with the session's password, scoped by the coin public key
 
-import { dappConnectorProofProvider, dappConnectorWalletProviders } from "@midnight-ntwrk/midnight-js-dapp-connector-proof-provider";
+import { dappConnectorWalletProviders } from "@midnight-ntwrk/midnight-js-dapp-connector-proof-provider";
 import { FetchZkConfigProvider } from "@midnight-ntwrk/midnight-js-fetch-zk-config-provider";
 import { type LevelFactory, levelPrivateStateProvider } from "@midnight-ntwrk/midnight-js-level-private-state-provider";
 import { CostModel } from "@midnight-ntwrk/midnight-js-protocol/v9";
@@ -17,12 +17,12 @@ import type {
   MidnightProvider,
   MidnightProviders,
   PrivateStateProvider,
-  ProofProvider,
   WalletProvider,
 } from "@midnight-ntwrk/midnight-js-types";
 import { createMidnightProviders, validatePassword } from "@midnight-ntwrk/midnight-js-utils";
 import type { ConnectedAPI } from "@midnightntwrk/dapp-connector-api";
 
+import { connectorProofProvider, type KeyMaterialEvent, pageKeyMaterial } from "./proving.js";
 import { type Fetch, type UmbraDBPublicDataProvider, umbradbPublicDataProvider } from "./umbradb-provider/index.js";
 
 /** How long a transaction the page builds stays valid. The connector takes no TTL, so the wallet's own intent may differ. */
@@ -40,13 +40,17 @@ export type SessionConfig = {
   readonly zkFetch?: typeof fetch;
   readonly levelFactory?: LevelFactory;
   readonly pollIntervalMs?: number;
-  /** Told when a transaction is handed to the wallet for submission and when UmbraDB has it in a block. */
+  /**
+   * Told when a transaction is handed to the wallet for submission, when UmbraDB has it in a block, and when an
+   * artifact is fetched for the wallet's prover.
+   */
   readonly onEvent?: (event: SessionEvent) => void;
 };
 
 export type SessionEvent =
   | { readonly kind: "submitted"; readonly txId: string; readonly ms: number }
-  | { readonly kind: "finalized"; readonly target: string; readonly txHash: string; readonly height: number; readonly status: string; readonly ms: number };
+  | { readonly kind: "finalized"; readonly target: string; readonly txHash: string; readonly height: number; readonly status: string; readonly ms: number }
+  | ({ readonly kind: "key-material" } & KeyMaterialEvent);
 
 /**
  * The UmbraDB provider with its two waits reported. A proxy, not a copy: the provider's methods run on the provider
@@ -121,7 +125,12 @@ export const openSession = async (config: SessionConfig): Promise<Session> => {
         // `fetch`, which then throws "Illegal invocation". A wrapper calls it unbound.
         const zkFetch = config.zkFetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
         const zkConfigProvider = new FetchZkConfigProvider(zkBaseUrl, { fetchFunc: zkFetch });
-        const proofProvider: ProofProvider = await dappConnectorProofProvider(config.connected, zkConfigProvider, CostModel.initialCostModel());
+        const keyMaterial = pageKeyMaterial(zkConfigProvider, zkBaseUrl, onEvent === undefined ? undefined : (event) => onEvent({ kind: "key-material", ...event }));
+        const proofProvider = await connectorProofProvider(
+          (kmp) => config.connected.getProvingProvider(kmp),
+          keyMaterial,
+          CostModel.initialCostModel(),
+        );
         return createMidnightProviders({
           publicDataProvider,
           midnightProvider: kept,

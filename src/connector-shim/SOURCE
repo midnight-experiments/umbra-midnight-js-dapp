@@ -4,6 +4,6 @@ compares the copies with that checkout's commits, never its working tree: the co
 names (default `HEAD`).
 
 repository: https://github.com/midnight-experiments/umbra-web-client
-commit: 8db7881691597dc0b5eb854de9e2e1be9a8af14a
+commit: 0e2c0f66ee0ba4cf7e87b659cd68f3318965ab44
 file: src/connector/protocol.ts -> protocol.ts blob b3865c0394ad91236aa5db98ae4a9ee6e56d1926
-file: src/connector/shim.ts -> shim.ts blob 11f182dfba4d9308a701559be3e83cad6e009d1a
+file: src/connector/shim.ts -> shim.ts blob da22506ff5b33c54e7bdcb366dc809db16be07f5
