@@ -12,6 +12,12 @@ const line = (error: unknown): string => {
   return String(error);
 };
 
+// A wallet that allows one transaction at a time refuses the next one until it has marked the last one confirmed.
+// The page reads the result from UmbraDB, which can show the block before the wallet has done that.
+const PENDING = /transaction is already pending/i;
+export const PENDING_HINT =
+  "hint: the wallet has not yet marked the previous transaction as confirmed, though UmbraDB already shows it in a block. Nothing was sent. Try the call again in a few seconds.";
+
 export const describeError = (error: unknown, failures: readonly ConnectorFailure[] = []): string[] => {
   const lines = [line(error)];
   const seen = new Set<unknown>([error]);
@@ -22,5 +28,6 @@ export const describeError = (error: unknown, failures: readonly ConnectorFailur
     cause = cause instanceof Error ? cause.cause : undefined;
   }
   for (const failure of failures) lines.push(`wallet ${failure.method}: ${failure.code}: ${failure.reason}`);
+  if (lines.some((text) => PENDING.test(text))) lines.push(PENDING_HINT);
   return lines;
 };
