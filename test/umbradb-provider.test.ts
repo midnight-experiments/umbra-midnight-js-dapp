@@ -1,0 +1,588 @@
+import {
+  ContractDeploy,
+  ContractState,
+  Intent,
+  LedgerParameters,
+  Transaction,
+  UnshieldedOffer,
+  ZswapChainState,
+} from "@midnight-ntwrk/midnight-js-protocol/v9";
+import { LEDGER_TRANSACTION_TAGS } from "@midnight-ntwrk/midnight-js-protocol/version";
+import {
+  type ContractEvent,
+  FailEntirely,
+  FailFallible,
+  LedgerTransaction,
+  type MidnightProvider,
+  SegmentFail,
+  SegmentSuccess,
+  SucceedEntirely,
+  WatchTimeoutError,
+} from "@midnight-ntwrk/midnight-js-types";
+import type { Observable } from "rxjs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  getAllContractEvents,
+  INDEX_LIMIT,
+  MESSAGE_PREFIX,
+  maxIdAt,
+  packPosition,
+  umbradbPublicDataProvider,
+  unpackPosition,
+} from "../src/umbradb-provider/index.js";
+import { blockHash, type MockEvent, MockUmbraDB, V9 } from "./mock-umbradb.js";
+
+const ADDRESS = "5c1f".repeat(16);
+const WIRE_ADDRESS = `0x${ADDRESS}`;
+const TOKEN = "2b".repeat(32);
+const POLL = 1000;
+
+const stateWith = (balance: bigint): ContractState => {
+  const state = new ContractState();
+  state.balance = new Map([
+    [{ tag: "unshielded", raw: TOKEN }, balance],
+    [{ tag: "shielded", raw: "cd".repeat(32) }, 99n],
+  ]);
+  return state;
+};
+const stateBytes = (balance: bigint): Uint8Array => stateWith(balance).serialize();
+const balanceOf = (bytes: Uint8Array): bigint | undefined =>
+  [...ContractState.deserialize(bytes).balance].find(([t]) => t.tag === "unshielded")?.[1];
+
+/** A real ledger 9 deploy, proved with the ledger's mock prover, with a guaranteed and a fallible unshielded output. */
+const deployTransaction = () => {
+  const deploy = new ContractDeploy(stateWith(1n));
+  const intent = Intent.new(new Date(Date.now() + 3_600_000)).addDeploy(deploy);
+  intent.guaranteedUnshieldedOffer = UnshieldedOffer.new([], [{ value: 10n, owner: "11".repeat(32), type: TOKEN }], []);
+  intent.fallibleUnshieldedOffer = UnshieldedOffer.new([], [{ value: 3n, owner: "33".repeat(32), type: TOKEN }], []);
+  const tx = Transaction.fromParts("undeployed", undefined, undefined, intent).mockProve();
+  return {
+    handle: LedgerTransaction.fromBytes("v9", "Finalized", tx.serialize()),
+    hash: tx.transactionHash(),
+    identifiers: tx.identifiers(),
+    address: deploy.address,
+  };
+};
+
+const innerProvider = (): MidnightProvider & { submitTx: ReturnType<typeof vi.fn> } => ({
+  supportedEras: ["v9"],
+  submitTx: vi.fn(async (tx: LedgerTransaction<"Finalized">) => tx.deserialize({ v9: Transaction }).identifiers()[0] as string),
+});
+
+const expectRefusal = (error: unknown, names: RegExp): void => {
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message.startsWith(MESSAGE_PREFIX)).toBe(true);
+  expect((error as Error).message).toMatch(names);
+};
+
+const caught = async (run: () => unknown): Promise<unknown> => {
+  try {
+    await run();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected a failure");
+};
+
+let mock: MockUmbraDB;
+const provider = (options: { pageSize?: number } = {}) =>
+  umbradbPublicDataProvider({ url: "http://umbradb.test/", fetch: mock.fetch, pollIntervalMs: POLL, ...options });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: new Date("2026-12-14T00:00:00Z") });
+  mock = new MockUmbraDB(LedgerParameters.initialParameters().serialize(), 11);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** Advances the fake clock one poll at a time until `done` holds, at most `polls` times. */
+const pollUntil = async (done: () => boolean, polls = 20): Promise<void> => {
+  for (let i = 0; i < polls && !done(); i += 1) await vi.advanceTimersByTimeAsync(POLL);
+  await vi.advanceTimersByTimeAsync(0);
+};
+
+const collect = <T>(observable: Observable<T>) => {
+  const state = { values: [] as T[], error: undefined as unknown, complete: false };
+  const subscription = observable.subscribe({
+    next: (v) => state.values.push(v),
+    error: (e: unknown) => {
+      state.error = e;
+    },
+    complete: () => {
+      state.complete = true;
+    },
+  });
+  return { state, subscription };
+};
+
+describe("blocks and the protocol version", () => {
+  it("serves the head, reusing a head read at most 1,000 ms old for the version and the latest block", async () => {
+    const p = provider();
+    expect(await p.queryLatestProtocolVersion()).toBe(V9);
+    expect(await p.queryBlock()).toEqual({ hash: blockHash(10).slice(2), height: 10, protocolVersion: V9 });
+    expect(mock.requestsTo("/mod-chain/v1/head")).toHaveLength(1);
+    mock.mine();
+    vi.advanceTimersByTime(1001);
+    expect((await p.queryBlock())?.height).toBe(11);
+    expect(mock.requestsTo("/mod-chain/v1/head")).toHaveLength(2);
+  });
+
+  it("reads a block by height and by hash, and gives null for one the server does not have", async () => {
+    const p = provider();
+    expect(await p.queryBlock({ type: "blockHeight", blockHeight: 4 })).toEqual({ hash: blockHash(4).slice(2), height: 4, protocolVersion: V9 });
+    expect(await p.queryBlock({ type: "blockHash", blockHash: blockHash(7).slice(2) })).toMatchObject({ height: 7 });
+    expect(await p.queryBlock({ type: "blockHeight", blockHeight: 500 })).toBeNull();
+    expect(await p.queryBlock({ type: "blockHash", blockHash: "ee".repeat(32) })).toBeNull();
+    expect(mock.requestsTo("/mod-chain/v1/block")).toEqual([
+      "/mod-chain/v1/block?height=4",
+      `/mod-chain/v1/block?hash=${blockHash(7)}`,
+      "/mod-chain/v1/block?height=500",
+      `/mod-chain/v1/block?hash=0x${"ee".repeat(32)}`,
+    ]);
+  });
+});
+
+describe("contract states", () => {
+  beforeEach(() => {
+    mock.setState(WIRE_ADDRESS, 3, stateBytes(30n));
+    mock.setState(WIRE_ADDRESS, 8, stateBytes(80n));
+  });
+
+  it("reads the latest state with the parameters, and a state at a height", async () => {
+    const p = provider();
+    const latest = await p.queryContractState(ADDRESS);
+    expect(latest?.protocolVersion).toBe(V9);
+    expect(latest?.contractState.era).toBe("v9");
+    expect(balanceOf(latest!.contractState.serialize())).toBe(80n);
+    expect(latest?.ledgerParameters.era).toBe("v9");
+    const past = await p.queryContractState(ADDRESS, { type: "blockHeight", blockHeight: 5 });
+    expect(balanceOf(past!.contractState.serialize())).toBe(30n);
+    expect(await p.queryContractState(ADDRESS, { type: "blockHeight", blockHeight: 2 })).toBeNull();
+    expect(mock.requestsTo("/mod-contracts/v1/state")).toEqual([
+      `/mod-contracts/v1/state?address=${WIRE_ADDRESS}`,
+      `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=5`,
+      `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=2`,
+    ]);
+  });
+
+  it("pins a call the way midnight-js does: the head once, then the states at its hash in one request", async () => {
+    const p = provider();
+    await p.queryLatestProtocolVersion();
+    const block = await p.queryBlock();
+    const read = await p.queryZSwapAndContractState(ADDRESS, { type: "blockHash", blockHash: block!.hash });
+    expect(balanceOf(read!.contractState.serialize())).toBe(80n);
+    expect(read!.zswapChainState.era).toBe("v9");
+    expect(read!.zswapChainState.serialize()).toEqual(new ZswapChainState().serialize());
+    expect(mock.requests).toEqual(["/mod-chain/v1/head", `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=10`]);
+    expect(await p.queryZSwapAndContractState("77".repeat(32))).toBeNull();
+  });
+
+  it("turns an unknown block hash into a height with the block route", async () => {
+    const p = provider();
+    const read = await p.queryContractState(ADDRESS, { type: "blockHash", blockHash: blockHash(4).slice(2) });
+    expect(balanceOf(read!.contractState.serialize())).toBe(30n);
+    expect(mock.requests).toEqual([`/mod-chain/v1/block?hash=${blockHash(4)}`, `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=4`]);
+  });
+
+  it("refuses a state whose block hash differs from the hash asked for", async () => {
+    const p = provider();
+    const block = await p.queryBlock({ type: "blockHeight", blockHeight: 9 });
+    // The server now holds another block at that height.
+    mock.blocks[9] = { ...mock.blocks[9]!, hash: blockHash(9, 1) };
+    const error = await caught(() => p.queryContractState(ADDRESS, { type: "blockHash", blockHash: block!.hash }));
+    expectRefusal(error, new RegExp(`asked at block ${block!.hash}.*answered for block ${blockHash(9, 1).slice(2)}`));
+  });
+
+  it("gives the state at the deploy's height for the deploy state", async () => {
+    mock.addDeploy(WIRE_ADDRESS, { height: 3, txIndex: 0, txHash: `0x${"7d".repeat(32)}`, outcome: "success" });
+    const read = await provider().queryDeployContractState(ADDRESS);
+    expect(balanceOf(read!.contractState.serialize())).toBe(30n);
+    expect(mock.requests).toEqual([`/mod-contracts/v1/deploy?address=${WIRE_ADDRESS}`, `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=3`]);
+    expect(await provider().queryDeployContractState("78".repeat(32))).toBeNull();
+  });
+
+  it("gives the state's unshielded balances", async () => {
+    expect(await provider().queryUnshieldedBalances(ADDRESS)).toEqual([{ balance: 80n, tokenType: TOKEN }]);
+    expect(await provider().queryUnshieldedBalances("79".repeat(32))).toBeNull();
+  });
+
+  it("waits for a contract state to appear, and stops at maxWaitMs", async () => {
+    const other = "6a".repeat(32);
+    const p = provider();
+    const found = p.watchForContractState(other);
+    const balances = p.watchForUnshieldedBalances(other);
+    await vi.advanceTimersByTimeAsync(POLL * 2);
+    mock.setState(`0x${other}`, 10, stateBytes(5n));
+    await vi.advanceTimersByTimeAsync(POLL);
+    expect(balanceOf((await found).contractState.serialize())).toBe(5n);
+    expect(await balances).toEqual([{ balance: 5n, tokenType: TOKEN }]);
+
+    const bounded = p.watchForContractState("6b".repeat(32), { maxWaitMs: 3500 });
+    const outcome = bounded.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(await outcome).toBeInstanceOf(WatchTimeoutError);
+    expect(() => p.watchForContractState(other, { maxWaitMs: 0 })).toThrow(/maxWaitMs/);
+  });
+
+  it("refuses a state whose block has a protocol version midnight-js cannot place", async () => {
+    mock.blocks[10] = { ...mock.blocks[10]!, protocolVersion: 9_000_000 };
+    const error = await caught(() => provider().queryContractState(ADDRESS));
+    expectRefusal(error, /protocol version 9000000/);
+  });
+});
+
+describe("records of transactions", () => {
+  it("keeps a submission and gives its record with the submitted handle as tx", async () => {
+    const p = provider();
+    const inner = innerProvider();
+    const wrapped = p.keepSubmissions(inner);
+    expect(wrapped.supportedEras).toEqual(["v9"]);
+    const deploy = deployTransaction();
+    const txId = await wrapped.submitTx(deploy.handle);
+    expect(txId).toBe(deploy.identifiers[0]);
+
+    // An older transaction with the same hash, at or below the head read before the submission, is not this one.
+    mock.addTransaction({ hash: `0x${deploy.hash}`, height: 10, txIndex: 0, outcome: "failure", segments: [] });
+    const watched = p.watchForTxData(txId);
+    await vi.advanceTimersByTimeAsync(POLL);
+    mock.mine();
+    mock.addTransaction({ hash: `0x${deploy.hash}`, height: 11, txIndex: 2, outcome: "success", segments: [{ segment: 0, success: true }, { segment: 1, success: true }] });
+    await vi.advanceTimersByTimeAsync(POLL);
+    const record = await watched;
+    expect(record).toMatchObject({
+      era: "v9",
+      status: SucceedEntirely,
+      txId,
+      txHash: deploy.hash,
+      blockHeight: 11,
+      blockHash: blockHash(11).slice(2),
+      blockTimestamp: Date.parse(mock.blocks[11]!.time),
+      blockAuthor: null,
+      indexerId: 11 * INDEX_LIMIT + 2,
+      protocolVersion: V9,
+      fees: { paidFees: "0", estimatedFees: "0" },
+      segmentStatusMap: undefined,
+    });
+    expect(record.tx).toBe(deploy.handle);
+    expect(record.identifiers).toEqual(deploy.identifiers);
+    expect(record.unshielded.created.map((u) => u.value)).toEqual([10n, 3n]);
+
+    // The deploy is found by its address through the kept submission, without the deploy route.
+    const byAddress = await p.watchForDeployTxData(deploy.address);
+    expect(byAddress.tx).toBe(deploy.handle);
+    expect(mock.requestsTo("/mod-contracts/v1/deploy")).toEqual([]);
+  });
+
+  it("gives a record without tx after a reload, from the deploy and transaction routes", async () => {
+    const deploy = deployTransaction();
+    const wire = `0x${deploy.address}`;
+    mock.addDeploy(wire, { height: 6, txIndex: 1, txHash: `0x${deploy.hash}`, outcome: "success" });
+    mock.addTransaction({ hash: `0x${deploy.hash}`, height: 6, txIndex: 1, outcome: "success", segments: null });
+    const fresh = provider();
+    const record = await fresh.watchForDeployTxData(deploy.address);
+    expect(record.tx).toBeUndefined();
+    expect(record).toMatchObject({ txId: "", identifiers: [], txHash: deploy.hash, blockHeight: 6, status: SucceedEntirely, unshielded: { created: [], spent: [] } });
+    expect(mock.requests).toEqual([`/mod-contracts/v1/deploy?address=${wire}`, `/mod-chain/v1/transaction?hash=0x${deploy.hash}`]);
+  });
+
+  it("gives FailFallible with the segment results of a partial success, and drops the failed segment's outputs", async () => {
+    const p = provider();
+    const wrapped = p.keepSubmissions(innerProvider());
+    const deploy = deployTransaction();
+    const txId = await wrapped.submitTx(deploy.handle);
+    mock.mine();
+    mock.addTransaction({ hash: `0x${deploy.hash}`, height: 11, txIndex: 0, outcome: "partial", segments: [{ segment: 0, success: true }, { segment: 1, success: false }] });
+    const record = await p.watchForTxData(txId);
+    expect(record.status).toBe(FailFallible);
+    expect(record.segmentStatusMap).toEqual(new Map([[0, SegmentSuccess], [1, SegmentFail]]));
+    expect(record.unshielded.created.map((u) => u.value)).toEqual([10n]);
+  });
+
+  it("gives no unshielded effects for a transaction that failed entirely", async () => {
+    const p = provider();
+    const deploy = deployTransaction();
+    const txId = await p.keepSubmissions(innerProvider()).submitTx(deploy.handle);
+    mock.mine();
+    mock.addTransaction({ hash: `0x${deploy.hash}`, height: 11, txIndex: 0, outcome: "failure", segments: null });
+    const record = await p.watchForTxData(txId);
+    expect(record.status).toBe(FailEntirely);
+    expect(record.unshielded).toEqual({ created: [], spent: [] });
+  });
+
+  it("submits nothing when the handle does not decode as a ledger 9 transaction", async () => {
+    const inner = innerProvider();
+    const v8 = LedgerTransaction.fromBytes("v8", "Finalized", new TextEncoder().encode(`${LEDGER_TRANSACTION_TAGS.v8.Finalized}:\u0000`));
+    await expect(provider().keepSubmissions(inner).submitTx(v8)).rejects.toThrow();
+    expect(inner.submitTx).not.toHaveBeenCalled();
+  });
+
+  it("refuses a record whose block has a protocol version midnight-js cannot place", async () => {
+    const p = provider();
+    const deploy = deployTransaction();
+    const txId = await p.keepSubmissions(innerProvider()).submitTx(deploy.handle);
+    mock.protocolVersion = 9_000_000;
+    mock.mine();
+    mock.addTransaction({ hash: `0x${deploy.hash}`, height: 11, txIndex: 0, outcome: "success", segments: null });
+    expectRefusal(await caught(() => p.watchForTxData(txId)), /protocol version 9000000/);
+  });
+
+  it("stops waiting for a transaction at maxWaitMs", async () => {
+    const p = provider();
+    const txId = await p.keepSubmissions(innerProvider()).submitTx(deployTransaction().handle);
+    const outcome = p.watchForTxData(txId, { maxWaitMs: 2500 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(await outcome).toBeInstanceOf(WatchTimeoutError);
+  });
+});
+
+describe("positions in one number", () => {
+  it("packs and unpacks heights and indexes, growing in chain order", () => {
+    for (const [height, index] of [[0, 0], [3_705_915, 3], [2 ** 32 - 1, 2 ** 21 - 1]] as const) {
+      expect(unpackPosition(packPosition(height, index, "logIndex"))).toEqual({ height, index });
+    }
+    expect(packPosition(10, 2 ** 21 - 1, "logIndex")).toBeLessThan(packPosition(11, 0, "logIndex"));
+    expect(maxIdAt(10)).toBe(packPosition(11, 0, "logIndex") - 1);
+    expect(Number.isSafeInteger(maxIdAt(2 ** 32 - 1))).toBe(true);
+  });
+
+  it("refuses a value out of range, naming the bound", () => {
+    expect(() => packPosition(2 ** 32, 0, "logIndex")).toThrow(new RegExp(`^${MESSAGE_PREFIX}.*height 4294967296.*2\\^32`));
+    expect(() => packPosition(1, 2 ** 21, "txIndex")).toThrow(new RegExp(`^${MESSAGE_PREFIX}.*txIndex 2097152.*2\\^21`));
+    expect(() => packPosition(-1, 0, "logIndex")).toThrow(/2\^32/);
+    expect(() => unpackPosition(2 ** 53)).toThrow(new RegExp(`^${MESSAGE_PREFIX}.*2\\^53`));
+  });
+});
+
+const miscEvent = (height: number, txIndex: number, logIndex: number, n: number): MockEvent => ({
+  height,
+  txIndex,
+  logIndex,
+  txHash: `0x${(height * 16 + txIndex).toString(16).padStart(64, "0")}`,
+  eventType: "Misc",
+  fields: { name: `0x${"6d".repeat(32)}`, payload: `0x${n.toString(16).padStart(2, "0").repeat(256)}` },
+  data: `0x6d69646e696768743a${n.toString(16).padStart(2, "0")}`,
+});
+
+describe("contract events", () => {
+  beforeEach(() => {
+    let n = 0;
+    for (let height = 1; height <= 10; height += 1) {
+      for (let i = 0; i < 3; i += 1) mock.addEvent(WIRE_ADDRESS, miscEvent(height, i, i * 2, (n += 1)));
+    }
+    mock.addEvent(WIRE_ADDRESS, {
+      height: 5,
+      txIndex: 1,
+      logIndex: 3,
+      txHash: miscEvent(5, 1, 0, 0).txHash,
+      eventType: "UnshieldedReceive",
+      fields: { recipient: { kind: "user", value: `0x${"1f".repeat(32)}` }, domainSep: `0x${"00".repeat(32)}`, tokenType: `0x${TOKEN}`, amount: "400000" },
+      data: "0x6d69646e696768743a01",
+    });
+  });
+
+  it("maps an event: packed ids, maxId of the read, fields as midnight-js names them, hex without 0x", async () => {
+    const [event] = await provider().queryContractEvents({ contractAddress: ADDRESS, types: ["Misc"] }, { limit: 1 });
+    expect(event).toEqual({
+      eventType: "Misc",
+      id: packPosition(1, 0, "logIndex"),
+      transactionId: packPosition(1, 0, "txIndex"),
+      maxId: maxIdAt(10),
+      payloadVersion: 1,
+      protocolVersion: V9,
+      contractAddress: ADDRESS,
+      raw: "6d69646e696768743a01",
+      name: "6d".repeat(32),
+      payload: "01".repeat(256),
+    });
+    expect(mock.requests).toEqual([`/mod-contracts/v1/events?address=${WIRE_ADDRESS}&types=Misc&limit=1`]);
+    const [receive] = await provider().queryContractEvents({ contractAddress: ADDRESS, types: ["UnshieldedReceive"] });
+    expect(receive).toMatchObject({ recipient: { kind: "user", value: "1f".repeat(32) }, tokenType: TOKEN, amount: "400000", id: packPosition(5, 3, "logIndex") });
+  });
+
+  it("walks every page by cursor, one request per page, on the snapshot of the first page", async () => {
+    const p = provider({ pageSize: 7 });
+    // midnight-js's own helper shape: offset paging through queryContractEvents.
+    const offsetOnly = { queryContractEvents: p.queryContractEvents.bind(p) };
+    const seen: ContractEvent[] = [];
+    for await (const event of getAllContractEvents(offsetOnly, { contractAddress: ADDRESS, types: ["Misc"] })) {
+      seen.push(event);
+      // An event added during the walk is not part of it.
+      if (seen.length === 1) {
+        mock.mine();
+        mock.addEvent(WIRE_ADDRESS, miscEvent(11, 0, 0, 200));
+      }
+    }
+    expect(seen).toHaveLength(30);
+    expect(seen.map((e) => e.id)).toEqual([...seen.map((e) => e.id)].sort((a, b) => a - b));
+    expect(seen.map((e) => unpackPosition(e.id).height)).toEqual(Array.from({ length: 30 }, (_, i) => Math.floor(i / 3) + 1));
+    const requests = mock.requestsTo("/mod-contracts/v1/events");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toBe(`/mod-contracts/v1/events?address=${WIRE_ADDRESS}&types=Misc&limit=100`);
+
+    mock.requests.length = 0;
+    const walked: ContractEvent[] = [];
+    for await (const event of getAllContractEvents(p, { contractAddress: ADDRESS, types: ["Misc"] })) walked.push(event);
+    expect(walked).toHaveLength(31);
+    expect(mock.requests).toHaveLength(5);
+    expect(mock.requests.slice(1).every((r) => r.includes("cursor=") && !r.includes("types="))).toBe(true);
+  });
+
+  it("serves a walk by growing offset with one request per page", async () => {
+    const p = provider();
+    const filter = { contractAddress: ADDRESS, types: ["Misc" as const] };
+    const pages = [];
+    for (let offset = 0; offset < 40; offset += 10) pages.push(await p.queryContractEvents(filter, { limit: 10, offset }));
+    expect(pages.map((page) => page.length)).toEqual([10, 10, 10, 0]);
+    expect(new Set(pages.flat().map((e) => e.id)).size).toBe(30);
+    expect(mock.requests).toHaveLength(3);
+    // An offset that no walk reached is served by walking from the start.
+    mock.requests.length = 0;
+    const late = await provider().queryContractEvents(filter, { limit: 5, offset: 12 });
+    expect(late.map((e) => unpackPosition(e.id))).toEqual(pages.flat().slice(12, 17).map((e) => unpackPosition(e.id)));
+  });
+
+  it("keeps only the events of one transaction for transactionHash", async () => {
+    const hash = miscEvent(5, 1, 0, 0).txHash;
+    mock.addTransaction({ hash, height: 5, txIndex: 1, outcome: "success", segments: null });
+    const events = await provider().queryContractEvents({ contractAddress: ADDRESS, transactionHash: hash.slice(2) });
+    expect(events.map((e) => [e.eventType, unpackPosition(e.transactionId)])).toEqual([
+      ["Misc", { height: 5, index: 1 }],
+      ["UnshieldedReceive", { height: 5, index: 1 }],
+    ]);
+    expect(mock.requests).toEqual([`/mod-chain/v1/transaction?hash=${hash}`, `/mod-contracts/v1/events?address=${WIRE_ADDRESS}&fromHeight=5&toHeight=5&limit=1000`]);
+    const outside = await provider().queryContractEvents({ contractAddress: ADDRESS, transactionHash: hash.slice(2), fromBlock: 6 });
+    expect(outside).toEqual([]);
+  });
+
+  it("refuses fieldPrefixes before any request", async () => {
+    const error = await caught(() => provider().queryContractEvents({ contractAddress: ADDRESS, types: ["UnshieldedReceive"], fieldPrefixes: [{ fieldName: "tokenType", prefix: "2b" }] }));
+    expectRefusal(error, /fieldPrefixes is not implemented; filter the events in the dApp/);
+    expect(mock.requests).toEqual([]);
+  });
+
+  it("fails a read whose event the server could not decode, naming the fieldsError", async () => {
+    mock.addEvent(WIRE_ADDRESS, { ...miscEvent(10, 2, 9, 0), eventType: "UnshieldedSpend", fields: null, fieldsError: "too-short" });
+    expectRefusal(await caught(() => provider().queryContractEvents({ contractAddress: ADDRESS, types: ["UnshieldedSpend"] })), /fieldsError too-short/);
+  });
+
+  it("streams events from an id, inclusive, then live, with no gap and no repeat", async () => {
+    const p = provider();
+    const start = packPosition(9, 2, "logIndex");
+    const { state, subscription } = collect(p.contractEventsObservable({ contractAddress: ADDRESS, types: ["Misc"] }, { startAt: { fromId: start } }));
+    await pollUntil(() => state.values.length >= 5);
+    await pollUntil(() => false, 2);
+    expect(state.values.map((e) => unpackPosition(e.id))).toEqual([
+      { height: 9, index: 2 },
+      { height: 9, index: 4 },
+      { height: 10, index: 0 },
+      { height: 10, index: 2 },
+      { height: 10, index: 4 },
+    ]);
+    const before = state.values.length;
+    mock.mine();
+    mock.addEvent(WIRE_ADDRESS, miscEvent(11, 0, 0, 77));
+    await pollUntil(() => state.values.length > before);
+    await pollUntil(() => false, 3);
+    expect(state.values.map((e) => e.id)).toEqual([
+      packPosition(9, 2, "logIndex"),
+      packPosition(9, 4, "logIndex"),
+      packPosition(10, 0, "logIndex"),
+      packPosition(10, 2, "logIndex"),
+      packPosition(10, 4, "logIndex"),
+      packPosition(11, 0, "logIndex"),
+    ]);
+    subscription.unsubscribe();
+    const sent = mock.requests.length;
+    await pollUntil(() => false, 3);
+    expect(mock.requests.length).toBe(sent);
+    expect(state.error).toBeUndefined();
+  });
+
+  it("completes the event stream when the head reaches toBlock", async () => {
+    const { state } = collect(provider().contractEventsObservable({ contractAddress: ADDRESS, types: ["Misc"], toBlock: 12 }, { startAt: { fromBlock: 10 } }));
+    await pollUntil(() => state.values.length === 3);
+    expect(state.complete).toBe(false);
+    mock.mine(2);
+    await pollUntil(() => state.complete);
+    expect(state.complete).toBe(true);
+    expect(state.values).toHaveLength(3);
+  });
+
+  it("ends the event stream with fieldPrefixes refused, before any request", async () => {
+    const { state } = collect(provider().contractEventsObservable({ contractAddress: ADDRESS, types: ["Misc"], fieldPrefixes: [{ fieldName: "name", prefix: "6d" }] }));
+    await vi.advanceTimersByTimeAsync(0);
+    expectRefusal(state.error, /fieldPrefixes is not implemented/);
+    expect(mock.requests).toEqual([]);
+  });
+});
+
+describe("state streams", () => {
+  it("emits the latest state, then every recorded change in height order, reading back the ones a poll skipped", async () => {
+    mock.setState(WIRE_ADDRESS, 4, stateBytes(40n));
+    const p = provider();
+    const { state, subscription } = collect(p.contractStateObservable(ADDRESS, { type: "latest" }));
+    await pollUntil(() => state.values.length === 1);
+    expect(state.values.map((v) => [v.blockHeight, v.blockHash, balanceOf(v.value.contractState.serialize())])).toEqual([[4, blockHash(4).slice(2), 40n]]);
+
+    // One block changes the contract between two polls.
+    mock.mine();
+    mock.setState(WIRE_ADDRESS, 11, stateBytes(110n));
+    await pollUntil(() => state.values.length === 2);
+    expect(state.values[1]).toMatchObject({ blockHeight: 11, blockHash: blockHash(11).slice(2) });
+
+    // Two blocks change it between two polls: two values, in height order.
+    mock.mine(3);
+    mock.setState(WIRE_ADDRESS, 12, stateBytes(120n));
+    mock.setState(WIRE_ADDRESS, 14, stateBytes(140n));
+    await pollUntil(() => state.values.length === 4);
+    expect(state.values.slice(2).map((v) => [v.blockHeight, balanceOf(v.value.contractState.serialize())])).toEqual([[12, 120n], [14, 140n]]);
+    expect(state.values.slice(2).map((v) => v.blockHash)).toEqual([blockHash(12).slice(2), blockHash(14).slice(2)]);
+    await pollUntil(() => false, 2);
+    expect(state.values).toHaveLength(4);
+    subscription.unsubscribe();
+    expect(state.error).toBeUndefined();
+  });
+
+  it("streams unshielded balances by the same polls", async () => {
+    mock.setState(WIRE_ADDRESS, 4, stateBytes(40n));
+    const { state, subscription } = collect(provider().unshieldedBalancesObservable(ADDRESS, { type: "latest" }));
+    await pollUntil(() => state.values.length === 1);
+    mock.mine();
+    mock.setState(WIRE_ADDRESS, 11, stateBytes(41n));
+    await pollUntil(() => state.values.length === 2);
+    expect(state.values.map((v) => v.value)).toEqual([[{ balance: 40n, tokenType: TOKEN }], [{ balance: 41n, tokenType: TOKEN }]]);
+    subscription.unsubscribe();
+  });
+
+  it("ends a replay from the past with a plain refusal", async () => {
+    for (const config of [{ type: "all" }, { type: "blockHeight", blockHeight: 3 }, { type: "txId", txId: "00" }] as const) {
+      const { state } = collect(provider().contractStateObservable(ADDRESS, config));
+      expectRefusal(state.error, new RegExp(`replay of past contract states \\(${config.type}\\) needs the server's contract topics`));
+    }
+    expect(mock.requests).toEqual([]);
+  });
+
+  it("ends the stream on a state whose protocol version midnight-js cannot place", async () => {
+    mock.protocolVersion = 9_000_000;
+    mock.mine();
+    mock.setState(WIRE_ADDRESS, 11, stateBytes(1n));
+    const { state } = collect(provider().contractStateObservable(ADDRESS, { type: "latest" }));
+    await pollUntil(() => state.error !== undefined);
+    expectRefusal(state.error, /protocol version 9000000/);
+  });
+});
+
+describe("plain refusals", () => {
+  it("refuses watchForTxData for an id this provider did not submit, naming the hash-only lookup", async () => {
+    const error = await caught(() => provider().watchForTxData("00ab"));
+    expectRefusal(error, /transaction id 00ab was not submitted through this provider.*by hash only.*keepSubmissions/);
+    expect(mock.requests).toEqual([]);
+  });
+
+  it("passes the server's own text through, prefixed", async () => {
+    const error = await caught(() => provider().queryContractEvents({ contractAddress: ADDRESS, fromBlock: 9, toBlock: 8 }));
+    expectRefusal(error, /GET \/mod-contracts\/v1\/events answered 400 empty-range/);
+  });
+});
