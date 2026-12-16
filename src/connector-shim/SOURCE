@@ -1,0 +1,9 @@
+The two files beside this note are verbatim copies from the Umbra web client. Do not edit them here: change them in
+the web client, copy them again and update the commit and blob ids below. `npm run shim:check -- <web client checkout>`
+compares the copies with that checkout's commits, never its working tree: the commit below, and the one `--ref <ref>`
+names (default `HEAD`).
+
+repository: https://github.com/midnight-experiments/umbra-web-client
+commit: 8db7881691597dc0b5eb854de9e2e1be9a8af14a
+file: src/connector/protocol.ts -> protocol.ts blob b3865c0394ad91236aa5db98ae4a9ee6e56d1926
+file: src/connector/shim.ts -> shim.ts blob 11f182dfba4d9308a701559be3e83cad6e009d1a

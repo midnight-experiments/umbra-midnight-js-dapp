@@ -10,20 +10,37 @@
   },
   "scripts": {
     "postinstall": "node scripts/apply-patches.mjs",
+    "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run",
+    "shim:check": "node scripts/check-shim.mjs",
+    "compile:counter": "compact compile +0.36.1 contracts/counter/counter.compact contracts/counter/managed",
+    "check:browser": "node scripts/check-browser.mjs"
   },
   "dependencies": {
+    "@midnight-ntwrk/compact-runtime": "0.21.0",
     "@midnight-ntwrk/midnight-js-contracts": "5.0.1",
+    "@midnight-ntwrk/midnight-js-dapp-connector-proof-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-fetch-zk-config-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-level-private-state-provider": "5.0.1",
     "@midnight-ntwrk/midnight-js-protocol": "5.0.1",
     "@midnight-ntwrk/midnight-js-types": "5.0.1",
     "@midnight-ntwrk/midnight-js-utils": "5.0.1",
+    "@midnightntwrk/dapp-connector-api": "4.1.0",
+    "buffer": "6.0.3",
+    "events": "3.3.0",
     "rxjs": "7.8.2"
   },
   "devDependencies": {
+    "@midnightntwrk/wallet-sdk-address-format": "4.0.1",
+    "@types/node": "26.6.11",
+    "memory-level": "3.1.0",
+    "puppeteer-core": "26.1.0",
     "typescript": "7.0.2",
     "vite": "8.4.3",
+    "vite-plugin-wasm": "3.6.0",
     "vitest": "5.1.2"
   }
 }

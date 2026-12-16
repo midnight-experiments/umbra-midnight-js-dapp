@@ -3,7 +3,16 @@
 //
 // Conventions of the routes: byte values are lowercase `0x` hex; heights are decimal strings; indexes, sizes and
 // protocol versions are JSON numbers; every answer names the committed height it was read at (`height`); a refusal is
-// `{ "error": { "code", "message" } }` with an HTTP status.
+// `{ "error": { "code", "message" } }` with an HTTP status. The codes the provider acts on:
+//
+//   every route      503 no-committed-height (nothing committed yet); 400 invalid-request (a malformed parameter)
+//   head             503 no-committed-height → null
+//   block            400 height-ahead, 404 no-block → null
+//   state            404 contract-not-found → not found; 400 height-ahead → ahead; 404 height-not-stored,
+//                    501 ledger-8-state, 429 state-too-large → a failure with the server's words
+//   deploy           404 contract-not-found → null
+//   events           400 empty-range, cursor-mismatch, invalid-cursor, height-ahead (a cursor's pass) → a failure; a
+//                    toHeight above the committed height is read as it, a fromHeight above it gives an empty page
 
 import type { ContractEventAddress, ContractEventType } from "@midnight-ntwrk/midnight-js-types";
 
@@ -40,8 +49,8 @@ export type StateAnswer = {
   readonly state: {
     readonly height: number;
     readonly protocolVersion: number;
-    /** The hash of the block at `height`, when the server gives it. */
-    readonly hash: string | undefined;
+    /** The hash of the block at `height`. */
+    readonly hash: string;
     readonly bytes: Uint8Array;
   };
   readonly parameters: Uint8Array;
@@ -62,6 +71,8 @@ export type EventRow = {
   readonly height: number;
   readonly txIndex: number;
   readonly logIndex: number;
+  readonly txHash: string;
+  readonly blockHash: string;
   readonly protocolVersion: number;
   readonly version: number;
   readonly eventType: ContractEventType;
@@ -75,6 +86,11 @@ export type EventsAnswer = {
   readonly readHeight: number;
   readonly events: readonly EventRow[];
   readonly nextCursor: string | null;
+  /**
+   * Log sites of the contract the server could not read, in the positions this page covers: 0 but on a server that
+   * runs the development-only fast log reader. Events may be missing where it is not 0.
+   */
+  readonly unresolvedSites: number;
 };
 
 export type EventsRequest =
@@ -261,6 +277,8 @@ const eventRow = (route: string, value: unknown, i: number): EventRow => {
     height: height(route, `events[${i}].height`, o["height"]),
     txIndex: int(route, `events[${i}].txIndex`, o["txIndex"]),
     logIndex: int(route, `events[${i}].logIndex`, o["logIndex"]),
+    txHash: hex(route, `events[${i}].txHash`, o["txHash"]),
+    blockHash: hex(route, `events[${i}].blockHash`, o["blockHash"]),
     protocolVersion: int(route, `events[${i}].protocolVersion`, o["protocolVersion"]),
     version: int(route, `events[${i}].version`, o["version"]),
     eventType: type,
@@ -291,7 +309,7 @@ export class Routes {
     this.#fetch = fetchImpl;
   }
 
-  async #get(route: string, path: string, query: Record<string, string | undefined>): Promise<Answer> {
+  async #get(route: string, path: string, query: Record<string, string | undefined>, subject: string): Promise<Answer> {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v !== undefined) params.set(k, v);
     const search = params.size === 0 ? "" : `?${params.toString()}`;
@@ -307,14 +325,14 @@ export class Routes {
     const detail = typeof error === "object" && error !== null ? (error as Json) : {};
     const code = typeof detail["code"] === "string" ? detail["code"] : undefined;
     const message = typeof detail["message"] === "string" ? detail["message"] : response.statusText || "no message";
-    return { ok: false, error: new UmbraDBRouteError(route, response.status, code, message) };
+    return { ok: false, error: new UmbraDBRouteError(route, response.status, code, message, subject) };
   }
 
   /** The latest stored block; null before the server has committed any. */
   async head(): Promise<Head | null> {
-    const answer = await this.#get(HEAD, "/mod-chain/v1/head", {});
+    const answer = await this.#get(HEAD, "/mod-chain/v1/head", {}, "the head");
     if (!answer.ok) {
-      if (answer.error.status === 503) return null;
+      if (answer.error.code === "no-committed-height") return null;
       throw answer.error;
     }
     return head(HEAD, "the head", answer.body);
@@ -323,9 +341,10 @@ export class Routes {
   /** A block by height or by hash; null when the server has no such block (yet). */
   async block(by: { readonly height: number } | { readonly hash: string }): Promise<Block | null> {
     const query = "height" in by ? { height: String(by.height) } : { hash: toWire32(by.hash, "blockHash") };
-    const answer = await this.#get(BLOCK, "/mod-chain/v1/block", query);
+    const subject = "height" in by ? `the block at height ${by.height}` : `block ${query.hash}`;
+    const answer = await this.#get(BLOCK, "/mod-chain/v1/block", query, subject);
     if (!answer.ok) {
-      if (answer.error.status === 404 || answer.error.code === "height-ahead") return null;
+      if (answer.error.code === "no-block" || answer.error.code === "height-ahead") return null;
       throw answer.error;
     }
     const b = obj(BLOCK, "block", answer.body["block"]);
@@ -334,7 +353,8 @@ export class Routes {
 
   /** Every stored transaction with this hash, lowest height first; empty while none is stored. */
   async transaction(hash: string): Promise<TransactionAnswer> {
-    const answer = await this.#get(TRANSACTION, "/mod-chain/v1/transaction", { hash: toWire32(hash, "transaction hash") });
+    const wireHash = toWire32(hash, "transaction hash");
+    const answer = await this.#get(TRANSACTION, "/mod-chain/v1/transaction", { hash: wireHash }, `transaction ${wireHash}`);
     if (!answer.ok) throw answer.error;
     const rows = answer.body["transactions"];
     if (!Array.isArray(rows)) throw shapeError(TRANSACTION, "transactions", rows);
@@ -357,13 +377,18 @@ export class Routes {
 
   /**
    * A contract's state at a height (the latest committed one when omitted). `not-found` when no block at or below the
-   * height touched the contract; `ahead` when the height is above the server's head.
+   * height touched the contract; `ahead` when the height is above the server's head. Any other refusal fails with the
+   * server's words and the height: a height without a stored block or ledger parameters, a state recorded under
+   * ledger 8, a state larger than the server reads.
    */
   async state(address: string, at?: number): Promise<StateAnswer | "not-found" | "ahead"> {
-    const answer = await this.#get(STATE, "/mod-contracts/v1/state", {
-      address: toWire32(address, "contractAddress"),
-      height: at === undefined ? undefined : String(at),
-    });
+    const wireAddress = toWire32(address, "contractAddress");
+    const answer = await this.#get(
+      STATE,
+      "/mod-contracts/v1/state",
+      { address: wireAddress, height: at === undefined ? undefined : String(at) },
+      `contract ${wireAddress} at ${at === undefined ? "the committed height" : `height ${at}`}`,
+    );
     if (!answer.ok) {
       if (answer.error.code === "contract-not-found") return "not-found";
       if (answer.error.code === "height-ahead") return "ahead";
@@ -376,7 +401,7 @@ export class Routes {
       state: {
         height: height(STATE, "state.height", s["height"]),
         protocolVersion: int(STATE, "state.protocolVersion", s["protocolVersion"]),
-        hash: s["hash"] === undefined ? undefined : hex(STATE, "state.hash", s["hash"]),
+        hash: hex(STATE, "state.hash", s["hash"]),
         bytes: hexToBytes(hex(STATE, "state.bytes", s["bytes"])),
       },
       parameters: hexToBytes(hex(STATE, "parameters", answer.body["parameters"])),
@@ -385,7 +410,8 @@ export class Routes {
 
   /** Where the contract at this address was deployed; null when no applied deploy created it. */
   async deploy(address: string): Promise<Deploy | null> {
-    const answer = await this.#get(DEPLOY, "/mod-contracts/v1/deploy", { address: toWire32(address, "contractAddress") });
+    const wireAddress = toWire32(address, "contractAddress");
+    const answer = await this.#get(DEPLOY, "/mod-contracts/v1/deploy", { address: wireAddress }, `contract ${wireAddress}`);
     if (!answer.ok) {
       if (answer.error.code === "contract-not-found") return null;
       throw answer.error;
@@ -402,17 +428,18 @@ export class Routes {
 
   /** One page of a contract's events, in (height, transaction index, log index) order. */
   async events(request: EventsRequest): Promise<EventsAnswer> {
+    const wireAddress = toWire32(request.address, "contractAddress");
     const query =
       "cursor" in request
-        ? { address: toWire32(request.address, "contractAddress"), cursor: request.cursor, limit: String(request.limit) }
+        ? { address: wireAddress, cursor: request.cursor, limit: String(request.limit) }
         : {
-            address: toWire32(request.address, "contractAddress"),
+            address: wireAddress,
             types: request.types === undefined ? undefined : request.types.join(","),
             fromHeight: request.fromHeight === undefined ? undefined : String(request.fromHeight),
             toHeight: request.toHeight === undefined ? undefined : String(request.toHeight),
             limit: String(request.limit),
           };
-    const answer = await this.#get(EVENTS, "/mod-contracts/v1/events", query);
+    const answer = await this.#get(EVENTS, "/mod-contracts/v1/events", query, `the events of contract ${wireAddress}`);
     if (!answer.ok) throw answer.error;
     const events = answer.body["events"];
     if (!Array.isArray(events)) throw shapeError(EVENTS, "events", events);
@@ -422,6 +449,7 @@ export class Routes {
       readHeight: height(EVENTS, "height", answer.body["height"]),
       events: events.map((e, i) => eventRow(EVENTS, e, i)),
       nextCursor: next,
+      unresolvedSites: int(EVENTS, "unresolvedSites", answer.body["unresolvedSites"]),
     };
   }
 }

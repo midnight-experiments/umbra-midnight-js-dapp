@@ -9,7 +9,7 @@ import type {
 } from "@midnight-ntwrk/midnight-js-types";
 import { Observable } from "rxjs";
 
-import { notImplemented, UmbraDBProviderError, UmbraDBRouteError } from "./errors.js";
+import { notImplemented, UmbraDBProviderError } from "./errors.js";
 import { plainHex, toWire32 } from "./hex.js";
 import { sleep, Stopped } from "./poll.js";
 import { maxIdAt, packPosition, unpackPosition } from "./positions.js";
@@ -92,6 +92,13 @@ const readEvents = async (
         ? { address: filter.contractAddress, types: filter.types, fromHeight: filter.fromBlock, toHeight: filter.toBlock, limit }
         : { address: filter.contractAddress, cursor: point.cursor, limit };
     const answer = await routes.events(request);
+    if (answer.unresolvedSites > 0) {
+      // A site the server could not read may hold an event of the filter: giving the page would hide a gap.
+      throw new UmbraDBProviderError(
+        `the server could not read ${answer.unresolvedSites} log site(s) of contract ${plainHex(filter.contractAddress)} in the positions of this page ` +
+          "(it runs the development-only fast log reader), so events may be missing; read events from a server that runs the full log reader",
+      );
+    }
     snapshotHeight ??= answer.readHeight;
     rows.push(...answer.events);
     point = { cursor: answer.nextCursor, snapshotHeight };
@@ -227,14 +234,8 @@ export class EventsReader {
           let from: WalkPoint | undefined;
           let snapshotHeight: number | undefined;
           do {
-            let read: Awaited<ReturnType<typeof readEvents>>;
-            try {
-              read = await readEvents(routes, pass, from, pageSize);
-            } catch (error) {
-              // A start above the server's head is a range the route refuses as empty: nothing to give yet.
-              if (from === undefined && error instanceof UmbraDBRouteError && error.code === "empty-range") break;
-              throw error;
-            }
+            // A start above the server's head reads an empty page: nothing to give yet.
+            const read = await readEvents(routes, pass, from, pageSize);
             if (controller.signal.aborted) return;
             snapshotHeight ??= read.snapshotHeight;
             const maxId = maxIdAt(snapshotHeight ?? 0);

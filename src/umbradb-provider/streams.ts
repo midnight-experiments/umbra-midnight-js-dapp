@@ -14,17 +14,6 @@ export const replayRefusal = (config: ContractStateObservableConfig): UmbraDBPro
       `serve yet; start the stream with { type: 'latest' }`,
   );
 
-/** The hash of the block that recorded a state: given by the answer when it was read at that block, else looked up. */
-const recordingHash = async (routes: Routes, answer: StateAnswer): Promise<string> => {
-  if (answer.state.hash !== undefined) return answer.state.hash;
-  if (answer.block.height === answer.state.height) return answer.block.hash;
-  const block = await routes.block({ height: answer.state.height });
-  if (block === null) {
-    throw new UmbraDBProviderError(`the server has no block at height ${answer.state.height}, where it recorded a contract state`);
-  }
-  return block.hash;
-};
-
 /**
  * Every recorded state of a contract from the latest one on, by polling the state route at the head. The first value
  * is the latest state. When a poll finds the recorded height moved from E to R, the states recorded between them are
@@ -61,9 +50,7 @@ export const recordedStates = (
             }
           }
           for (const answer of found.reverse()) {
-            const hash = await recordingHash(routes, answer);
-            if (controller.signal.aborted) return;
-            subscriber.next({ answer, height: answer.state.height, hash });
+            subscriber.next({ answer, height: answer.state.height, hash: answer.state.hash });
             emitted = answer.state.height;
           }
         }
