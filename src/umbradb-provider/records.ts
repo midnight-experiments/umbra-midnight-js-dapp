@@ -120,8 +120,8 @@ const timestampOf = (row: TransactionRow): number => {
 
 /**
  * A finalized-transaction record from a transaction route row. A transaction the provider kept gives its handle as
- * `tx`, its id, identifiers and unshielded effects. Any other transaction has no `tx`, and placeholders where UmbraDB
- * keeps nothing: `txId` "", no identifiers, no unshielded effects. Fees are placeholders for every record.
+ * `tx`, its id, identifiers and unshielded effects. Any other transaction has no `tx`, and placeholders where the
+ * provider reads nothing: `txId` "", no identifiers, no unshielded effects. Fees are placeholders for every record.
  */
 export const buildRecord = (
   row: TransactionRow,

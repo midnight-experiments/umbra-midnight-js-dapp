@@ -1,5 +1,10 @@
-// An in-process stand-in for an UmbraDB server's chain and contract routes: the answer shapes and refusal codes the
-// server serves. It is a `fetch`: no socket, no network. Every request is recorded.
+// An in-process stand-in for an UmbraDB server's chain and contract routes (`/chain/…`, `/contracts/…`): the answer
+// shapes the provider reads and the refusal codes the server serves, not the whole server. It is a `fetch`: no socket,
+// no network. Every request is recorded.
+//
+// As on the server, only the head and the events route name the committed height read at in the body (`height`,
+// `hash`); the block, transaction, state and deploy routes give it in response headers, which this stand-in does not
+// send (the provider reads none).
 //
 // Refusals are `{ error: { code, message } }`: a malformed parameter is 400 `invalid-request`; before any block,
 // every route is 503 `no-committed-height`.
@@ -24,7 +29,10 @@ export type MockEvent = {
   version?: number;
   fields: Record<string, unknown> | null;
   fieldsError?: string;
-  data: string;
+  /** The logged value's bytes; null when it is not one cell of one atom: `fields` is then null but for `Paused` and `Unpaused`, which have none. */
+  data: string | null;
+  /** The segment of the intent whose call logged it; answered as null when not set. */
+  physicalSegment?: number | null;
   /** The entry point of the call that logged it; `mint` by default. */
   entryPoint?: string;
 };
@@ -83,6 +91,8 @@ export class MockUmbraDB {
   parameters: string;
   /** Protocol version given to blocks mined from now on. */
   protocolVersion = V9;
+  /** Called after each answer is made, with the request as recorded: a test moves the head between requests here. */
+  afterAnswer: ((request: string) => void) | undefined;
 
   constructor(parameters: Uint8Array, blocks = 1) {
     this.parameters = hex(parameters);
@@ -134,7 +144,14 @@ export class MockUmbraDB {
 
   readonly fetch: Fetch = async (input) => {
     const url = new URL(input);
-    this.requests.push(`${url.pathname}${url.search}`);
+    const request = `${url.pathname}${url.search}`;
+    this.requests.push(request);
+    const response = this.#answer(url);
+    this.afterAnswer?.(request);
+    return response;
+  };
+
+  #answer(url: URL): Response {
     const q = url.searchParams;
     const answer = (status: number, body: unknown): Response =>
       new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8" } });
@@ -151,10 +168,10 @@ export class MockUmbraDB {
     };
 
     switch (url.pathname) {
-      case "/mod-chain/v1/head":
+      case "/chain/head":
         return answer(200, { ...read, blockTime: head.time, protocolVersion: head.protocolVersion });
 
-      case "/mod-chain/v1/block": {
+      case "/chain/block": {
         const h = heightParam("height");
         const byHash = q.get("hash");
         if ((h === undefined) === (byHash === null) || h === "bad") return refuse(400, "invalid-request");
@@ -165,9 +182,8 @@ export class MockUmbraDB {
         const transactions = this.transactions
           .filter((t) => t.height === block.height)
           .sort((x, y) => x.txIndex - y.txIndex)
-          .map((t) => ({ hash: t.hash, txIndex: t.txIndex, kind: "regular", size: 100, outcome: t.outcome, segments: t.segments }));
+          .map((t) => ({ hash: t.hash, txIndex: t.txIndex, kind: "regular", size: 100, outcome: t.outcome, segments: t.segments, identifiers: null }));
         return answer(200, {
-          ...read,
           block: {
             height: String(block.height),
             hash: block.hash,
@@ -179,7 +195,7 @@ export class MockUmbraDB {
         });
       }
 
-      case "/mod-chain/v1/transaction": {
+      case "/chain/transaction": {
         const hash = q.get("hash");
         if (hash === null || !HASH.test(hash)) return refuse(400, "invalid-request");
         const rows = this.transactions
@@ -188,6 +204,7 @@ export class MockUmbraDB {
           .map((t) => {
             const block = this.blocks[t.height] as Block;
             return {
+              hash: t.hash,
               height: String(t.height),
               txIndex: t.txIndex,
               blockHash: block.hash,
@@ -197,12 +214,13 @@ export class MockUmbraDB {
               size: 100,
               outcome: t.outcome,
               segments: t.segments,
+              identifiers: null,
             };
           });
-        return answer(200, { ...read, transactions: rows });
+        return answer(200, { transactions: rows });
       }
 
-      case "/mod-contracts/v1/state": {
+      case "/contracts/state": {
         if (address === null) return refuse(400, "invalid-request", "input.address: required");
         const h = heightParam("height");
         if (h === "bad") return refuse(400, "invalid-request", "input.height: expected digits");
@@ -219,25 +237,23 @@ export class MockUmbraDB {
         const block = this.blocks[asked] as Block;
         const recorded = this.blocks[row.height] as Block;
         return answer(200, {
-          ...read,
           block: { height: String(asked), hash: block.hash, protocolVersion: block.protocolVersion },
           state: { height: String(row.height), hash: recorded.hash, protocolVersion: recorded.protocolVersion, bytes: row.bytes },
           parameters: this.parameters,
         });
       }
 
-      case "/mod-contracts/v1/deploy": {
+      case "/contracts/deploy": {
         if (address === null) return refuse(400, "invalid-request", "input.address: required");
         const d = this.deploys.get(address);
         if (d === undefined || d.height > head.height) return refuse(404, "contract-not-found", "no applied deploy created the contract");
         const block = this.blocks[d.height] as Block;
         return answer(200, {
-          ...read,
           deploy: { height: String(d.height), blockHash: block.hash, blockTime: block.time, txIndex: d.txIndex, txHash: d.txHash, outcome: d.outcome, segment: 0 },
         });
       }
 
-      case "/mod-contracts/v1/events": {
+      case "/contracts/events": {
         if (address === null) return refuse(400, "invalid-request", "input.address: required");
         const limitParam = heightParam("limit");
         if (limitParam === "bad" || (limitParam !== undefined && (limitParam < 1 || limitParam > 1000))) return refuse(400, "invalid-request", "input.limit: 1 to 1000");
@@ -289,7 +305,8 @@ export class MockUmbraDB {
             blockHash: block.hash,
             protocolVersion: block.protocolVersion,
             entryPoint: { hex: utf8Hex(e.entryPoint ?? "mint"), utf8: e.entryPoint ?? "mint" },
-            segment: 0,
+            logicalSegment: 0,
+            physicalSegment: e.physicalSegment ?? null,
             version: e.version ?? 1,
             eventType: e.eventType,
             fields: e.fields,
@@ -303,5 +320,5 @@ export class MockUmbraDB {
       default:
         return refuse(404, "not-found");
     }
-  };
+  }
 }

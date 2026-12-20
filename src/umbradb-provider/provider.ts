@@ -264,8 +264,8 @@ class Provider implements UmbraDBPublicDataProvider {
   #watchKept(kept: KeptSubmission, operation: "watchForTxData" | "watchForDeployTxData", target: string, maxWaitMs: number | undefined): Promise<FinalizedTxRead> {
     return pollUntil(
       async () => {
-        const answer = await this.#routes.transaction(kept.hash);
-        const row = answer.rows.find((r) => r.height > kept.headHeight);
+        const rows = await this.#routes.transaction(kept.hash);
+        const row = rows.find((r) => r.height > kept.headHeight);
         if (row === undefined) return undefined;
         this.#seen(row.height);
         return buildRecord(row, { kept }, operation);
@@ -281,7 +281,7 @@ class Provider implements UmbraDBPublicDataProvider {
     if (kept === undefined) {
       return Promise.reject(
         new UmbraDBProviderError(
-          `transaction id ${txId} was not submitted through this provider, and UmbraDB finds transactions by hash only; ` +
+          `transaction id ${txId} was not submitted through this provider, which finds transactions by hash only; ` +
             "wrap the MidnightProvider with keepSubmissions, or look the hash up",
         ),
       );
@@ -297,8 +297,8 @@ class Provider implements UmbraDBPublicDataProvider {
       async () => {
         const deploy = await this.#routes.deploy(address);
         if (deploy === null) return undefined;
-        const answer = await this.#routes.transaction(deploy.txHash);
-        const row: TransactionRow | undefined = answer.rows.find((r) => r.height === deploy.height && r.txIndex === deploy.txIndex);
+        const rows = await this.#routes.transaction(deploy.txHash);
+        const row: TransactionRow | undefined = rows.find((r) => r.height === deploy.height && r.txIndex === deploy.txIndex);
         if (row === undefined) {
           throw new UmbraDBProviderError(
             `the deploy of ${plainHex(address)} is at height ${deploy.height}, index ${deploy.txIndex}, but the transaction route has no such row for ${deploy.txHash}`,

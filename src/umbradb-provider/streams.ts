@@ -10,8 +10,8 @@ export type RecordedState = { readonly answer: StateAnswer; readonly height: num
 
 export const replayRefusal = (config: ContractStateObservableConfig): UmbraDBProviderError =>
   new UmbraDBProviderError(
-    `a replay of past contract states (${config.type}) needs the server's contract topics, which UmbraDB does not ` +
-      `serve yet; start the stream with { type: 'latest' }`,
+    `a replay of past contract states (${config.type}) is not implemented: this provider polls the state route and ` +
+      `reads neither UmbraDB's state history nor its contract topics; start the stream with { type: 'latest' }`,
   );
 
 /**

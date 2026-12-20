@@ -63,7 +63,7 @@ export class TestChain {
     const hash = wire(tx.transactionHash());
     let logIndex = 0;
     this.db.addTransaction({ hash, height, txIndex: 0, outcome: "success", segments: null });
-    for (const intent of tx.intents?.values() ?? []) {
+    for (const [segment, intent] of tx.intents ?? []) {
       for (const action of intent.actions) {
         if (action instanceof ContractDeploy) {
           this.db.setState(wire(action.address), height, action.initialState.serialize());
@@ -89,6 +89,7 @@ export class TestChain {
                 entryPoint: typeof action.entryPoint === "string" ? action.entryPoint : new TextDecoder().decode(action.entryPoint),
                 fields: miscFields(atom),
                 data: wire(hexOf(atom)),
+                physicalSegment: segment,
               });
             }
             context = context.runTranscript(transcript, CostModel.initialCostModel());

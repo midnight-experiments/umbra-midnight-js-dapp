@@ -4,7 +4,8 @@
 //
 //   npm run provider:smoke -- <UmbraDB URL> <contract address>
 //
-// The contract should have a deploy record and at least four Misc events.
+// The contract must have been deployed under ledger 9 (the state route refuses a state recorded under ledger 8), have
+// a deploy record, and hold at least six events the server decodes: the script reads two pages of three.
 
 import { ContractState, LedgerParameters } from "@midnight-ntwrk/midnight-js-protocol/v9";
 
@@ -67,7 +68,7 @@ await check("queryContractState (latest), deserialized with the ledger", async (
 let deployHeight = 0;
 await check("queryDeployContractState", async () => {
   const read = await provider.queryDeployContractState(address);
-  const deployRequest = requests.findLast((r) => r.includes("/mod-contracts/v1/deploy"));
+  const deployRequest = requests.findLast((r) => r.includes("/contracts/deploy"));
   return { pass: read !== null, detail: { protocolVersion: read?.protocolVersion, era: read?.contractState.era, deployRequest } };
 });
 await check("watchForDeployTxData (the deploy's record from the deploy and transaction routes)", async () => {
@@ -96,7 +97,7 @@ await check("queryContractEvents, two pages of 3 walked by the route's cursor", 
 
 await check("queryContractEvents by transactionHash", async () => {
   // The events route names each event's transaction; the provider gives midnight-js's event shape, which has no hash.
-  const page = (await (await fetchLogged(`${url.replace(/\/+$/, "")}/mod-contracts/v1/events?address=0x${address}&limit=1`)).json()) as { events: { txHash: string; height: string }[] };
+  const page = (await (await fetchLogged(`${url.replace(/\/+$/, "")}/contracts/events?address=0x${address}&limit=1`)).json()) as { events: { txHash: string; height: string }[] };
   const txHash = page.events[0]?.txHash.slice(2);
   if (txHash === undefined) return { pass: false, detail: "the contract has no event" };
   const events = await provider.queryContractEvents({ contractAddress: address, transactionHash: txHash });
@@ -120,7 +121,7 @@ await check("refusal: an events range whose start is above its end", async () =>
   }
 });
 await check("refusal: a state height above the head, as the route answers it", async () => {
-  const response = await fetchLogged(`${url.replace(/\/+$/, "")}/mod-contracts/v1/state?address=0x${address}&height=${headHeight + 1_000_000}`);
+  const response = await fetchLogged(`${url.replace(/\/+$/, "")}/contracts/state?address=0x${address}&height=${headHeight + 1_000_000}`);
   const body = (await response.json()) as { error?: { code?: string; message?: string } };
   return { pass: response.status === 400 && body.error?.code === "height-ahead", detail: { status: response.status, body } };
 });

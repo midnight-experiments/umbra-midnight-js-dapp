@@ -11,12 +11,12 @@ describe("testUmbradb", () => {
     const asked: string[] = [];
     const result = await testUmbradb("http://127.0.0.1:10620/", async (url) => {
       asked.push(url);
-      return url.includes("/mod-chain/") ? answer(200, HEAD) : answer(200, NO_EVENTS);
+      return url.includes("/chain/") ? answer(200, HEAD) : answer(200, NO_EVENTS);
     });
     expect(result.reached).toBe(true);
     expect(result.text).toContain("block 3,851,907");
     expect(result.text).toContain("protocol 2001300");
-    expect(asked).toEqual(["http://127.0.0.1:10620/mod-chain/v1/head", `http://127.0.0.1:10620/mod-contracts/v1/events?address=0x${"00".repeat(32)}&limit=1`]);
+    expect(asked).toEqual(["http://127.0.0.1:10620/chain/head", `http://127.0.0.1:10620/contracts/events?address=0x${"00".repeat(32)}&limit=1`]);
   });
 
   it("says so when nothing answers", async () => {
@@ -34,7 +34,7 @@ describe("testUmbradb", () => {
   });
 
   it("says so when mod-contracts is missing", async () => {
-    const result = await testUmbradb("http://127.0.0.1:10620", async (url) => (url.includes("/mod-chain/") ? answer(200, HEAD) : answer(404, { error: { code: "not-found" } })));
+    const result = await testUmbradb("http://127.0.0.1:10620", async (url) => (url.includes("/chain/") ? answer(200, HEAD) : answer(404, { error: { code: "not-found" } })));
     expect(result.reached).toBe(false);
     expect(result.text).toContain("mod-contracts did not: status 404, not-found");
   });
