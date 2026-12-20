@@ -16,7 +16,7 @@ test kit; the page is laid out in contract panels, so another contract adds a pa
 - **`contracts/counter/`**: `counter.compact` and the compiler output: generated JavaScript, prover and verifier keys,
   ZKIR, `contract-info.json` and the integrity manifest.
 - **`src/umbradb-provider/`**: a midnight-js `PublicDataProvider` that reads UmbraDB's chain routes
-  (`/mod-chain/v1/…`) and contract routes (`/mod-contracts/v1/…`). It is self-contained, uses `fetch` and nothing
+  (`/chain/…`) and contract routes (`/contracts/…`). It is self-contained, uses `fetch` and nothing
   else of its platform, and runs in a browser page and in Node 24.
 - **`patches/`**: a change to the installed midnight-js packages, applied at install, that makes `tx` optional in
   finalized-transaction records. UmbraDB keeps no transaction bytes, so a record of a transaction the page did not
@@ -100,10 +100,22 @@ material provider for `getZKIR`, `getProverKey` and `getVerifierKey` of that sam
 
 ## What the UmbraDB server must answer
 
-The routes of `src/umbradb-provider/` (requests per method below), with `mod-chain` and `mod-contracts`. The page is
-cross-origin isolated (`Cross-Origin-Embedder-Policy: require-corp`), and reads UmbraDB with CORS `fetch` calls from
-`http://127.0.0.1:10600` (plain `GET`s, no custom headers, so no preflight): every answer, errors included, must carry
-`Access-Control-Allow-Origin` with the page's origin or `*`. A CORS answer needs no `Cross-Origin-Resource-Policy`.
+The routes of `src/umbradb-provider/` (requests per method below), as UmbraDB names them from `07fe26334` on
+(`/chain/…`, `/contracts/…`). A server from before that revision answers 404 to every one of them, and the provider
+does not fall back to the older paths.
+
+- **Build**: checked against `midnightntwrk/umbradb` `main` at `07fe26334`. A later build is not promised to work.
+- **Database**: one synced by that build. The build refuses at start a database an earlier build made
+  (`migration-checksum-changed`); such a database is synced again from an empty one.
+- **Modules**: `mod-chain` and `mod-contracts`, with the core modules they read: `core-chain-events`,
+  `core-block-parsed`, `core-ledger-state` (which needs `core-tx-results`), `core-ledger-parameters`,
+  `core-contract-states` and `core-contract-logs`. The contract core modules run from genesis; all but
+  `core-contract-logs` cannot start mid-chain.
+- **CORS**: the core entry's `apiCorsOrigins` names the page's origin (`["http://127.0.0.1:10600"]`) or is `"*"`.
+  The page is cross-origin isolated (`Cross-Origin-Embedder-Policy: require-corp`), and reads UmbraDB with CORS
+  `fetch` calls from `http://127.0.0.1:10600` (plain `GET`s, no custom headers, so no preflight): every answer,
+  errors included, must carry `Access-Control-Allow-Origin` with the page's origin or `*`. A CORS answer needs no
+  `Cross-Origin-Resource-Policy`. The provider reads no response header.
 
 ## Serving
 
@@ -278,7 +290,9 @@ circuit above `--wallet-page-rows` or one the page fails), `--wallet-material`, 
 action; the wallet gives a dApp proof 60 minutes) and `--sync-timeout-min` (120, for the reads after connecting, which
 wait for the wallet's first sync); `--headed`; `--profile-dir` to keep the Chrome profile (the wallet's synced data,
 the page's private state store) between runs; `--reset-page-store` to delete the page origin's IndexedDB in it first;
-`--node-direct <URL>` to also try that node from the frame.
+`--node-direct <URL>` to also try that node from the frame. On a network other than Preprod add `--wallet-config
+'{"genesis":""}'`: the driver writes the wallet's `network`, and the wallet's default `genesis` is Preprod's, so the
+wallet otherwise refuses the server.
 
 - **The words** are read from the env file at run time and put into the frame's words field from the frame's own
   script context (key events follow the browser's focused frame and could reach the page's inputs). The page
@@ -319,7 +333,9 @@ rehearsal types a throwaway phrase and refuses `--words-file`.
 only: the head and protocol version, a block by height and by hash, the contract's state (latest and at the deploy's
 height, deserialized with the ledger), its deploy record, two pages of events walked by the route's cursor, the events
 of one transaction by hash, and refusals (an unknown contract, a block and a state above the head, an empty range). It
-prints a JSON report with every request sent. It is not a unit test; the tests use no network.
+prints a JSON report with every request sent. It is not a unit test; the tests use no network. The contract must have
+been deployed under ledger 9 (the state route refuses a state recorded under ledger 8) and hold at least six events
+the server decodes.
 
 ## The `tx`-optional patch
 
@@ -350,13 +366,15 @@ const providers = {
 };
 ```
 
-`keepSubmissions` must wrap the `MidnightProvider`: UmbraDB finds transactions by hash only, so `watchForTxData`
-knows only the ids of transactions submitted through the wrapper. A record of such a transaction carries the
-submitted handle as `tx`; any other record has no `tx`, and placeholders where UmbraDB keeps nothing (`txId`,
-`identifiers`, `unshielded`, `fees`). Every failure of something UmbraDB or the provider does not implement is an
-`Error` whose message starts with `UmbraDB public data provider:` and says what to do instead.
+`keepSubmissions` must wrap the `MidnightProvider`: this provider finds transactions by hash only (it does not use
+UmbraDB's lookup by identifier), so `watchForTxData` knows only the ids of transactions submitted through the wrapper.
+A record of such a transaction carries the submitted handle as `tx`; any other record has no `tx`, and placeholders
+where the provider reads nothing (`txId`, `identifiers`, `unshielded`, `fees`). A stream of past contract states
+(`all`, `txId`, `blockHeight`, `blockHash`) is refused: the provider polls the state route and reads neither
+UmbraDB's state history nor its contract topics. Every failure of something UmbraDB or the provider does not
+implement is an `Error` whose message starts with `UmbraDB public data provider:` and says what to do instead.
 
-The server it reads must run `mod-chain` and `mod-contracts`, with the contract core modules synced from genesis.
+The server it reads is described under "What the UmbraDB server must answer" above.
 
 ### Requests per method
 
@@ -364,16 +382,25 @@ Addresses and hashes are sent as lowercase `0x` hex; every hex value returned is
 
 | Method | Requests |
 |---|---|
-| `queryLatestProtocolVersion`, `queryBlock()` | `GET /mod-chain/v1/head`, reused for 1,000 ms unless an answer since showed a higher block |
-| `queryBlock({ blockHeight })`, `({ blockHash })` | `GET /mod-chain/v1/block?height=` or `?hash=` |
-| `queryContractState`, `queryZSwapAndContractState`, `queryUnshieldedBalances` | `GET /mod-contracts/v1/state?address=[&height=]`; a hash not seen in a recent head or block read first takes `GET /mod-chain/v1/block?hash=` |
-| `queryDeployContractState` | `GET /mod-contracts/v1/deploy?address=`, then `GET /mod-contracts/v1/state?address=&height=<deploy height>` |
-| `watchForContractState`, `watchForUnshieldedBalances` | `GET /mod-contracts/v1/state?address=`, polled |
-| `watchForTxData` | `GET /mod-chain/v1/transaction?hash=<kept hash>`, polled |
-| `watchForDeployTxData` | a kept deploy: as `watchForTxData`; otherwise `GET /mod-contracts/v1/deploy?address=`, polled, then `GET /mod-chain/v1/transaction?hash=<deploy txHash>` |
-| `contractStateObservable`, `unshieldedBalancesObservable` (`latest`) | `GET /mod-contracts/v1/state?address=`, polled; per skipped change `…&height=<R − 1>`; the recording block's hash is the answer's `state.hash` |
-| `queryContractEvents` | `GET /mod-contracts/v1/events?address=[&types=][&fromHeight=][&toHeight=]&limit=`, then `?address=&cursor=&limit=`; with `transactionHash`, first `GET /mod-chain/v1/transaction?hash=` |
+| `queryLatestProtocolVersion`, `queryBlock()` | `GET /chain/head`, reused for 1,000 ms unless an answer since showed a higher block |
+| `queryBlock({ blockHeight })`, `({ blockHash })` | `GET /chain/block?height=` or `?hash=` |
+| `queryContractState`, `queryZSwapAndContractState`, `queryUnshieldedBalances` | `GET /contracts/state?address=[&height=]`; a hash not seen in a recent head or block read first takes `GET /chain/block?hash=` |
+| `queryDeployContractState` | `GET /contracts/deploy?address=`, then `GET /contracts/state?address=&height=<deploy height>` |
+| `watchForContractState`, `watchForUnshieldedBalances` | `GET /contracts/state?address=`, polled |
+| `watchForTxData` | `GET /chain/transaction?hash=<kept hash>`, polled |
+| `watchForDeployTxData` | a kept deploy: as `watchForTxData`; otherwise `GET /contracts/deploy?address=`, polled, then `GET /chain/transaction?hash=<deploy txHash>` |
+| `contractStateObservable`, `unshieldedBalancesObservable` (`latest`) | `GET /contracts/state?address=`, polled; per skipped change `…&height=<R − 1>`; the recording block's hash is the answer's `state.hash` |
+| `queryContractEvents` | `GET /contracts/events?address=[&types=][&fromHeight=][&toHeight=]&limit=`, then `?address=&cursor=&limit=`; with `transactionHash`, first `GET /chain/transaction?hash=` |
 | `contractEventsObservable` | the events route, polled, from the height of the previous pass |
+
+An event's `raw` is the events route's `data` without `0x`: the logged value's bytes (the struct as Compact lays it
+out, its trailing zero bytes dropped, so empty for an all-zero struct), and `""` where the route gives null. They are
+not the bytes the Midnight indexer gives as `raw`. The route's `logicalSegment` and `physicalSegment` are not part of
+midnight-js's event and are not read.
+
+Every event of one answer carries the same `maxId`, the bound of the height the first events request was read at
+(the events route's `height`). With `transactionHash` that is the first events request after the transaction lookup;
+a hash with no stored transaction in the filter's heights gives `[]` and sends no events request.
 
 ### Refusals
 

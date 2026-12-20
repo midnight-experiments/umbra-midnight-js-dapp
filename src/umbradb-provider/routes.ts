@@ -2,8 +2,10 @@
 // path, a parameter name or a field of an answer: a change on the server side is a change to this file only.
 //
 // Conventions of the routes: byte values are lowercase `0x` hex; heights are decimal strings; indexes, sizes and
-// protocol versions are JSON numbers; every answer names the committed height it was read at (`height`); a refusal is
-// `{ "error": { "code", "message" } }` with an HTTP status. The codes the provider acts on:
+// protocol versions are JSON numbers; a refusal is `{ "error": { "code", "message" } }` with an HTTP status. The
+// committed height an answer was read at is in its headers (`X-Umbra-Height`), which the provider does not read: the
+// head and the events route also give it in the body (`height`), and that is the one the provider uses. The codes the
+// provider acts on:
 //
 //   every route      503 no-committed-height (nothing committed yet); 400 invalid-request (a malformed parameter)
 //   head             503 no-committed-height → null
@@ -39,10 +41,7 @@ export type TransactionRow = {
   readonly segments: readonly { readonly segment: number; readonly success: boolean }[] | null;
 };
 
-export type TransactionAnswer = { readonly readHeight: number; readonly rows: readonly TransactionRow[] };
-
 export type StateAnswer = {
-  readonly readHeight: number;
   /** The block the state was asked at. */
   readonly block: Head;
   /** The state after the last block at or below the asked one that touched the contract. */
@@ -79,7 +78,12 @@ export type EventRow = {
   /** Null when the server could not decode the event's data; `fieldsError` then says why. */
   readonly fields: EventFields | null;
   readonly fieldsError: string | undefined;
-  readonly data: string;
+  /**
+   * The logged value's bytes, the struct as Compact lays it out with its trailing zero bytes dropped (empty for an
+   * all-zero struct); null when the logged value is not one cell of one atom. `fields` is then null too, but for
+   * `Paused` and `Unpaused`, which have no field to decode.
+   */
+  readonly data: string | null;
 };
 
 export type EventsAnswer = {
@@ -168,12 +172,12 @@ const EVENT_FIELDS: Readonly<Record<ContractEventType, readonly (readonly [strin
   ],
 };
 
-const STATE = "GET /mod-contracts/v1/state";
-const DEPLOY = "GET /mod-contracts/v1/deploy";
-const EVENTS = "GET /mod-contracts/v1/events";
-const HEAD = "GET /mod-chain/v1/head";
-const BLOCK = "GET /mod-chain/v1/block";
-const TRANSACTION = "GET /mod-chain/v1/transaction";
+const STATE = "GET /contracts/state";
+const DEPLOY = "GET /contracts/deploy";
+const EVENTS = "GET /contracts/events";
+const HEAD = "GET /chain/head";
+const BLOCK = "GET /chain/block";
+const TRANSACTION = "GET /chain/transaction";
 
 type Json = Record<string, unknown>;
 
@@ -208,6 +212,8 @@ const hex = (route: string, field: string, value: unknown): string => {
     throw shapeError(route, field, value);
   }
 };
+
+const hexOrNull = (route: string, field: string, value: unknown): string | null => (value === null ? null : hex(route, field, value));
 
 const outcome = (route: string, field: string, value: unknown): Outcome => {
   if (value === "success" || value === "partial" || value === "failure") return value;
@@ -284,7 +290,7 @@ const eventRow = (route: string, value: unknown, i: number): EventRow => {
     eventType: type,
     fields,
     fieldsError: typeof fieldsError === "string" ? fieldsError : undefined,
-    data: hex(route, `events[${i}].data`, o["data"]),
+    data: hexOrNull(route, `events[${i}].data`, o["data"]),
   };
 };
 
@@ -330,7 +336,7 @@ export class Routes {
 
   /** The latest stored block; null before the server has committed any. */
   async head(): Promise<Head | null> {
-    const answer = await this.#get(HEAD, "/mod-chain/v1/head", {}, "the head");
+    const answer = await this.#get(HEAD, "/chain/head", {}, "the head");
     if (!answer.ok) {
       if (answer.error.code === "no-committed-height") return null;
       throw answer.error;
@@ -342,7 +348,7 @@ export class Routes {
   async block(by: { readonly height: number } | { readonly hash: string }): Promise<Block | null> {
     const query = "height" in by ? { height: String(by.height) } : { hash: toWire32(by.hash, "blockHash") };
     const subject = "height" in by ? `the block at height ${by.height}` : `block ${query.hash}`;
-    const answer = await this.#get(BLOCK, "/mod-chain/v1/block", query, subject);
+    const answer = await this.#get(BLOCK, "/chain/block", query, subject);
     if (!answer.ok) {
       if (answer.error.code === "no-block" || answer.error.code === "height-ahead") return null;
       throw answer.error;
@@ -352,27 +358,24 @@ export class Routes {
   }
 
   /** Every stored transaction with this hash, lowest height first; empty while none is stored. */
-  async transaction(hash: string): Promise<TransactionAnswer> {
+  async transaction(hash: string): Promise<readonly TransactionRow[]> {
     const wireHash = toWire32(hash, "transaction hash");
-    const answer = await this.#get(TRANSACTION, "/mod-chain/v1/transaction", { hash: wireHash }, `transaction ${wireHash}`);
+    const answer = await this.#get(TRANSACTION, "/chain/transaction", { hash: wireHash }, `transaction ${wireHash}`);
     if (!answer.ok) throw answer.error;
     const rows = answer.body["transactions"];
     if (!Array.isArray(rows)) throw shapeError(TRANSACTION, "transactions", rows);
-    return {
-      readHeight: height(TRANSACTION, "height", answer.body["height"]),
-      rows: rows.map((r, i) => {
-        const o = obj(TRANSACTION, `transactions[${i}]`, r);
-        return {
-          height: height(TRANSACTION, `transactions[${i}].height`, o["height"]),
-          txIndex: int(TRANSACTION, `transactions[${i}].txIndex`, o["txIndex"]),
-          blockHash: hex(TRANSACTION, `transactions[${i}].blockHash`, o["blockHash"]),
-          blockTime: str(TRANSACTION, `transactions[${i}].blockTime`, o["blockTime"]),
-          protocolVersion: int(TRANSACTION, `transactions[${i}].protocolVersion`, o["protocolVersion"]),
-          outcome: outcome(TRANSACTION, `transactions[${i}].outcome`, o["outcome"]),
-          segments: segments(TRANSACTION, o["segments"]),
-        };
-      }),
-    };
+    return rows.map((r, i) => {
+      const o = obj(TRANSACTION, `transactions[${i}]`, r);
+      return {
+        height: height(TRANSACTION, `transactions[${i}].height`, o["height"]),
+        txIndex: int(TRANSACTION, `transactions[${i}].txIndex`, o["txIndex"]),
+        blockHash: hex(TRANSACTION, `transactions[${i}].blockHash`, o["blockHash"]),
+        blockTime: str(TRANSACTION, `transactions[${i}].blockTime`, o["blockTime"]),
+        protocolVersion: int(TRANSACTION, `transactions[${i}].protocolVersion`, o["protocolVersion"]),
+        outcome: outcome(TRANSACTION, `transactions[${i}].outcome`, o["outcome"]),
+        segments: segments(TRANSACTION, o["segments"]),
+      };
+    });
   }
 
   /**
@@ -385,7 +388,7 @@ export class Routes {
     const wireAddress = toWire32(address, "contractAddress");
     const answer = await this.#get(
       STATE,
-      "/mod-contracts/v1/state",
+      "/contracts/state",
       { address: wireAddress, height: at === undefined ? undefined : String(at) },
       `contract ${wireAddress} at ${at === undefined ? "the committed height" : `height ${at}`}`,
     );
@@ -396,7 +399,6 @@ export class Routes {
     }
     const s = obj(STATE, "state", answer.body["state"]);
     return {
-      readHeight: height(STATE, "height", answer.body["height"]),
       block: head(STATE, "block", answer.body["block"]),
       state: {
         height: height(STATE, "state.height", s["height"]),
@@ -411,7 +413,7 @@ export class Routes {
   /** Where the contract at this address was deployed; null when no applied deploy created it. */
   async deploy(address: string): Promise<Deploy | null> {
     const wireAddress = toWire32(address, "contractAddress");
-    const answer = await this.#get(DEPLOY, "/mod-contracts/v1/deploy", { address: wireAddress }, `contract ${wireAddress}`);
+    const answer = await this.#get(DEPLOY, "/contracts/deploy", { address: wireAddress }, `contract ${wireAddress}`);
     if (!answer.ok) {
       if (answer.error.code === "contract-not-found") return null;
       throw answer.error;
@@ -439,7 +441,7 @@ export class Routes {
             toHeight: request.toHeight === undefined ? undefined : String(request.toHeight),
             limit: String(request.limit),
           };
-    const answer = await this.#get(EVENTS, "/mod-contracts/v1/events", query, `the events of contract ${wireAddress}`);
+    const answer = await this.#get(EVENTS, "/contracts/events", query, `the events of contract ${wireAddress}`);
     if (!answer.ok) throw answer.error;
     const events = answer.body["events"];
     if (!Array.isArray(events)) throw shapeError(EVENTS, "events", events);

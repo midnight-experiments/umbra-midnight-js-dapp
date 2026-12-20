@@ -39,9 +39,9 @@ export const testUmbradb = async (typedUrl: string, fetcher: Fetch = (url, init)
   }
   const base = typed.replace(/\/+$/, "");
   const started = now();
-  const head = await get(fetcher, `${base}/mod-chain/v1/head`);
+  const head = await get(fetcher, `${base}/chain/head`);
   const ms = Math.round(now() - started);
-  if ("failure" in head) return { reached: false, text: `Not reached: ${head.failure}.`, details: [`GET ${base}/mod-chain/v1/head`] };
+  if ("failure" in head) return { reached: false, text: `Not reached: ${head.failure}.`, details: [`GET ${base}/chain/head`] };
   const body = record(head.body);
   const height = body?.["height"];
   if (head.status !== 200 || typeof height !== "string") {
@@ -49,15 +49,15 @@ export const testUmbradb = async (typedUrl: string, fetcher: Fetch = (url, init)
     return {
       reached: false,
       text: `A server answered, but not as UmbraDB with mod-chain: status ${head.status}${code === undefined ? "" : `, ${code}`}.`,
-      details: [`GET ${base}/mod-chain/v1/head`],
+      details: [`GET ${base}/chain/head`],
     };
   }
-  const state = await get(fetcher, `${base}/mod-contracts/v1/events?address=${NO_CONTRACT}&limit=1`);
+  const state = await get(fetcher, `${base}/contracts/events?address=${NO_CONTRACT}&limit=1`);
   const contracts = "failure" in state ? false : state.status === 200 && Array.isArray(record(state.body)?.["events"]);
   const at = `block ${Number(height).toLocaleString("en-US")}${typeof body?.["blockTime"] === "string" ? ` of ${body["blockTime"]}` : ""}, protocol ${String(body?.["protocolVersion"])}`;
   if (!contracts) {
     const why = "failure" in state ? state.failure : `status ${state.status}${errorCode(state.body) === undefined ? "" : `, ${errorCode(state.body)}`}`;
-    return { reached: false, text: `UmbraDB answered in ${ms} ms (${at}), but mod-contracts did not: ${why}.`, details: [`GET ${base}/mod-contracts/v1/events`] };
+    return { reached: false, text: `UmbraDB answered in ${ms} ms (${at}), but mod-contracts did not: ${why}.`, details: [`GET ${base}/contracts/events`] };
   }
   return { reached: true, text: `Reached in ${ms} ms: ${at}; mod-chain and mod-contracts answer.`, details: [] };
 };

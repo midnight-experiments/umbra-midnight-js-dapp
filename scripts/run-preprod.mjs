@@ -407,7 +407,7 @@ try {
   const walletHead = await head(WALLET_URL);
   preflight.wallet = { status: walletHead.status, coep: walletHead.coep, corp: walletHead.corp };
   if (!walletHead.ok || walletHead.coep !== "require-corp") throw new Error(`the wallet ${WALLET_URL} answered ${walletHead.status} with COEP ${walletHead.coep}: start it first`);
-  const umbraHead = await head(`${UMBRADB_URL}/mod-chain/v1/head`);
+  const umbraHead = await head(`${UMBRADB_URL}/chain/head`);
   preflight.umbradb = { status: umbraHead.status, head: umbraHead.ok ? await umbraHead.answer.json().catch(() => null) : null };
   runInfo.preflight = preflight;
   say(`page ${preflight.page.status}, wallet ${preflight.wallet.status}, UmbraDB head ${JSON.stringify(preflight.umbradb.head ?? preflight.umbradb.status)}`);

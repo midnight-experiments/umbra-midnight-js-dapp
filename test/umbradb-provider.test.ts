@@ -122,11 +122,11 @@ describe("blocks and the protocol version", () => {
     const p = provider();
     expect(await p.queryLatestProtocolVersion()).toBe(V9);
     expect(await p.queryBlock()).toEqual({ hash: blockHash(10).slice(2), height: 10, protocolVersion: V9 });
-    expect(mock.requestsTo("/mod-chain/v1/head")).toHaveLength(1);
+    expect(mock.requestsTo("/chain/head")).toHaveLength(1);
     mock.mine();
     vi.advanceTimersByTime(1001);
     expect((await p.queryBlock())?.height).toBe(11);
-    expect(mock.requestsTo("/mod-chain/v1/head")).toHaveLength(2);
+    expect(mock.requestsTo("/chain/head")).toHaveLength(2);
   });
 
   it("reads a block by height and by hash, and gives null for one the server does not have", async () => {
@@ -135,11 +135,11 @@ describe("blocks and the protocol version", () => {
     expect(await p.queryBlock({ type: "blockHash", blockHash: blockHash(7).slice(2) })).toMatchObject({ height: 7 });
     expect(await p.queryBlock({ type: "blockHeight", blockHeight: 500 })).toBeNull();
     expect(await p.queryBlock({ type: "blockHash", blockHash: "ee".repeat(32) })).toBeNull();
-    expect(mock.requestsTo("/mod-chain/v1/block")).toEqual([
-      "/mod-chain/v1/block?height=4",
-      `/mod-chain/v1/block?hash=${blockHash(7)}`,
-      "/mod-chain/v1/block?height=500",
-      `/mod-chain/v1/block?hash=0x${"ee".repeat(32)}`,
+    expect(mock.requestsTo("/chain/block")).toEqual([
+      "/chain/block?height=4",
+      `/chain/block?hash=${blockHash(7)}`,
+      "/chain/block?height=500",
+      `/chain/block?hash=0x${"ee".repeat(32)}`,
     ]);
   });
 });
@@ -160,10 +160,10 @@ describe("contract states", () => {
     const past = await p.queryContractState(ADDRESS, { type: "blockHeight", blockHeight: 5 });
     expect(balanceOf(past!.contractState.serialize())).toBe(30n);
     expect(await p.queryContractState(ADDRESS, { type: "blockHeight", blockHeight: 2 })).toBeNull();
-    expect(mock.requestsTo("/mod-contracts/v1/state")).toEqual([
-      `/mod-contracts/v1/state?address=${WIRE_ADDRESS}`,
-      `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=5`,
-      `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=2`,
+    expect(mock.requestsTo("/contracts/state")).toEqual([
+      `/contracts/state?address=${WIRE_ADDRESS}`,
+      `/contracts/state?address=${WIRE_ADDRESS}&height=5`,
+      `/contracts/state?address=${WIRE_ADDRESS}&height=2`,
     ]);
   });
 
@@ -175,7 +175,7 @@ describe("contract states", () => {
     expect(balanceOf(read!.contractState.serialize())).toBe(80n);
     expect(read!.zswapChainState.era).toBe("v9");
     expect(read!.zswapChainState.serialize()).toEqual(new ZswapChainState().serialize());
-    expect(mock.requests).toEqual(["/mod-chain/v1/head", `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=10`]);
+    expect(mock.requests).toEqual(["/chain/head", `/contracts/state?address=${WIRE_ADDRESS}&height=10`]);
     expect(await p.queryZSwapAndContractState("77".repeat(32))).toBeNull();
   });
 
@@ -183,7 +183,7 @@ describe("contract states", () => {
     const p = provider();
     const read = await p.queryContractState(ADDRESS, { type: "blockHash", blockHash: blockHash(4).slice(2) });
     expect(balanceOf(read!.contractState.serialize())).toBe(30n);
-    expect(mock.requests).toEqual([`/mod-chain/v1/block?hash=${blockHash(4)}`, `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=4`]);
+    expect(mock.requests).toEqual([`/chain/block?hash=${blockHash(4)}`, `/contracts/state?address=${WIRE_ADDRESS}&height=4`]);
   });
 
   it("refuses a state whose block hash differs from the hash asked for", async () => {
@@ -199,7 +199,7 @@ describe("contract states", () => {
     mock.addDeploy(WIRE_ADDRESS, { height: 3, txIndex: 0, txHash: `0x${"7d".repeat(32)}`, outcome: "success" });
     const read = await provider().queryDeployContractState(ADDRESS);
     expect(balanceOf(read!.contractState.serialize())).toBe(30n);
-    expect(mock.requests).toEqual([`/mod-contracts/v1/deploy?address=${WIRE_ADDRESS}`, `/mod-contracts/v1/state?address=${WIRE_ADDRESS}&height=3`]);
+    expect(mock.requests).toEqual([`/contracts/deploy?address=${WIRE_ADDRESS}`, `/contracts/state?address=${WIRE_ADDRESS}&height=3`]);
     expect(await provider().queryDeployContractState("78".repeat(32))).toBeNull();
   });
 
@@ -272,7 +272,7 @@ describe("records of transactions", () => {
     // The deploy is found by its address through the kept submission, without the deploy route.
     const byAddress = await p.watchForDeployTxData(deploy.address);
     expect(byAddress.tx).toBe(deploy.handle);
-    expect(mock.requestsTo("/mod-contracts/v1/deploy")).toEqual([]);
+    expect(mock.requestsTo("/contracts/deploy")).toEqual([]);
   });
 
   it("follows a wallet-balanced transaction by any of its identifiers, the wallet's fee intent's included", async () => {
@@ -316,7 +316,7 @@ describe("records of transactions", () => {
     expect((await p.watchForTxData(txId)).blockHeight).toBe(11);
     // A call built right after the record pins the block it reads: it must not be the head read before the submission.
     expect((await p.queryBlock())?.height).toBe(11);
-    expect(mock.requestsTo("/mod-chain/v1/head")).toHaveLength(2);
+    expect(mock.requestsTo("/chain/head")).toHaveLength(2);
   });
 
   it("gives a record without tx after a reload, from the deploy and transaction routes", async () => {
@@ -328,7 +328,7 @@ describe("records of transactions", () => {
     const record = await fresh.watchForDeployTxData(deploy.address);
     expect(record.tx).toBeUndefined();
     expect(record).toMatchObject({ txId: "", identifiers: [], txHash: deploy.hash, blockHeight: 6, status: SucceedEntirely, unshielded: { created: [], spent: [] } });
-    expect(mock.requests).toEqual([`/mod-contracts/v1/deploy?address=${wire}`, `/mod-chain/v1/transaction?hash=0x${deploy.hash}`]);
+    expect(mock.requests).toEqual([`/contracts/deploy?address=${wire}`, `/chain/transaction?hash=0x${deploy.hash}`]);
   });
 
   it("gives FailFallible with the segment results of a partial success, and drops the failed segment's outputs", async () => {
@@ -399,15 +399,22 @@ describe("positions in one number", () => {
   });
 });
 
-const miscEvent = (height: number, txIndex: number, logIndex: number, n: number): MockEvent => ({
-  height,
-  txIndex,
-  logIndex,
-  txHash: `0x${(height * 16 + txIndex).toString(16).padStart(64, "0")}`,
-  eventType: "Misc",
-  fields: { name: `0x${"6d".repeat(32)}`, payload: `0x${n.toString(16).padStart(2, "0").repeat(256)}` },
-  data: `0x6d69646e696768743a${n.toString(16).padStart(2, "0")}`,
-});
+/** A logged value's bytes as the events route gives them: the struct's bytes with the trailing zero bytes dropped. */
+const atom = (structHex: string): string => `0x${structHex.replace(/(?:00)+$/, "")}`;
+
+const miscEvent = (height: number, txIndex: number, logIndex: number, n: number): MockEvent => {
+  const name = "6d".repeat(32);
+  const payload = n.toString(16).padStart(2, "0").repeat(256);
+  return {
+    height,
+    txIndex,
+    logIndex,
+    txHash: `0x${(height * 16 + txIndex).toString(16).padStart(64, "0")}`,
+    eventType: "Misc",
+    fields: { name: `0x${name}`, payload: `0x${payload}` },
+    data: atom(name + payload),
+  };
+};
 
 describe("contract events", () => {
   beforeEach(() => {
@@ -422,7 +429,8 @@ describe("contract events", () => {
       txHash: miscEvent(5, 1, 0, 0).txHash,
       eventType: "UnshieldedReceive",
       fields: { recipient: { kind: "user", value: `0x${"1f".repeat(32)}` }, domainSep: `0x${"00".repeat(32)}`, tokenType: `0x${TOKEN}`, amount: "400000" },
-      data: "0x6d69646e696768743a01",
+      // The recipient (a user's key, the contract slot zero), domainSep, tokenType, and 400000 as a little-endian amount.
+      data: atom(`01${"1f".repeat(32)}${"00".repeat(64)}${TOKEN}801a06${"00".repeat(13)}`),
     });
   });
 
@@ -436,11 +444,11 @@ describe("contract events", () => {
       payloadVersion: 1,
       protocolVersion: V9,
       contractAddress: ADDRESS,
-      raw: "6d69646e696768743a01",
+      raw: "6d".repeat(32) + "01".repeat(256),
       name: "6d".repeat(32),
       payload: "01".repeat(256),
     });
-    expect(mock.requests).toEqual([`/mod-contracts/v1/events?address=${WIRE_ADDRESS}&types=Misc&limit=1`]);
+    expect(mock.requests).toEqual([`/contracts/events?address=${WIRE_ADDRESS}&types=Misc&limit=1`]);
     const [receive] = await provider().queryContractEvents({ contractAddress: ADDRESS, types: ["UnshieldedReceive"] });
     expect(receive).toMatchObject({ recipient: { kind: "user", value: "1f".repeat(32) }, tokenType: TOKEN, amount: "400000", id: packPosition(5, 3, "logIndex") });
   });
@@ -461,9 +469,9 @@ describe("contract events", () => {
     expect(seen).toHaveLength(30);
     expect(seen.map((e) => e.id)).toEqual([...seen.map((e) => e.id)].sort((a, b) => a - b));
     expect(seen.map((e) => unpackPosition(e.id).height)).toEqual(Array.from({ length: 30 }, (_, i) => Math.floor(i / 3) + 1));
-    const requests = mock.requestsTo("/mod-contracts/v1/events");
+    const requests = mock.requestsTo("/contracts/events");
     expect(requests).toHaveLength(1);
-    expect(requests[0]).toBe(`/mod-contracts/v1/events?address=${WIRE_ADDRESS}&types=Misc&limit=100`);
+    expect(requests[0]).toBe(`/contracts/events?address=${WIRE_ADDRESS}&types=Misc&limit=100`);
 
     mock.requests.length = 0;
     const walked: ContractEvent[] = [];
@@ -495,9 +503,85 @@ describe("contract events", () => {
       ["Misc", { height: 5, index: 1 }],
       ["UnshieldedReceive", { height: 5, index: 1 }],
     ]);
-    expect(mock.requests).toEqual([`/mod-chain/v1/transaction?hash=${hash}`, `/mod-contracts/v1/events?address=${WIRE_ADDRESS}&fromHeight=5&toHeight=5&limit=1000`]);
-    const outside = await provider().queryContractEvents({ contractAddress: ADDRESS, transactionHash: hash.slice(2), fromBlock: 6 });
-    expect(outside).toEqual([]);
+    expect(mock.requests).toEqual([`/chain/transaction?hash=${hash}`, `/contracts/events?address=${WIRE_ADDRESS}&fromHeight=5&toHeight=5&limit=1000`]);
+    // A transaction outside the filter's heights, and a hash no stored transaction has: nothing, and no events request.
+    for (const filter of [{ transactionHash: hash.slice(2), fromBlock: 6 }, { transactionHash: hash.slice(2), toBlock: 4 }, { transactionHash: "ab".repeat(32) }]) {
+      mock.requests.length = 0;
+      expect(await provider().queryContractEvents({ contractAddress: ADDRESS, ...filter })).toEqual([]);
+      expect(mock.requests).toEqual([`/chain/transaction?hash=0x${filter.transactionHash}`]);
+    }
+  });
+
+  it("gives every event of a transaction hash one bound, the height the first events request was read at", async () => {
+    // One hash stored twice, at height 5 (index 1, two events) and at height 8 (index 0, one event).
+    const hash = miscEvent(5, 1, 0, 0).txHash;
+    mock.addTransaction({ hash, height: 5, txIndex: 1, outcome: "success", segments: null });
+    mock.addTransaction({ hash, height: 8, txIndex: 0, outcome: "success", segments: null });
+    for (const event of mock.events.get(WIRE_ADDRESS)!) if (event.height === 8 && event.txIndex === 0) event.txHash = hash;
+    // The head moves after every answer: 10 at the transaction lookup, 11 at the first events request, 12 at the second.
+    const heads: number[] = [];
+    mock.afterAnswer = () => {
+      heads.push(mock.head);
+      mock.mine();
+    };
+    const events = await provider().queryContractEvents({ contractAddress: ADDRESS, transactionHash: hash.slice(2) });
+    mock.afterAnswer = undefined;
+    expect(mock.requests).toEqual([
+      `/chain/transaction?hash=${hash}`,
+      `/contracts/events?address=${WIRE_ADDRESS}&fromHeight=5&toHeight=5&limit=1000`,
+      `/contracts/events?address=${WIRE_ADDRESS}&fromHeight=8&toHeight=8&limit=1000`,
+    ]);
+    expect(heads).toEqual([10, 11, 12]);
+    expect(events.map((e) => unpackPosition(e.transactionId))).toEqual([
+      { height: 5, index: 1 },
+      { height: 5, index: 1 },
+      { height: 8, index: 0 },
+    ]);
+    // Not the transactions' heights (5, 8), not the lookup's (10), not the second events request's (12).
+    expect(events.map((e) => e.maxId)).toEqual([maxIdAt(11), maxIdAt(11), maxIdAt(11)]);
+    for (const event of events) expect(event.id).toBeLessThanOrEqual(event.maxId);
+  });
+
+  it("reads no top-level height or hash of the block, transaction, state and deploy answers, and no response header", async () => {
+    const hash = miscEvent(5, 1, 0, 0).txHash;
+    mock.addTransaction({ hash, height: 5, txIndex: 1, outcome: "success", segments: null });
+    mock.setState(WIRE_ADDRESS, 3, stateBytes(30n));
+    mock.addDeploy(WIRE_ADDRESS, { height: 5, txIndex: 1, txHash: hash, outcome: "success" });
+    // The stand-in's answers, with a read of those four bodies' top-level height or hash, and of any answer's headers,
+    // made to throw. As on the server, the four bodies hold neither field.
+    const guarded: string[] = [];
+    const fetch = async (input: string): Promise<Response> => {
+      const answer = await mock.fetch(input);
+      const path = new URL(input).pathname;
+      let body = (await answer.json()) as Record<string, unknown>;
+      if (path !== "/chain/head" && path !== "/contracts/events") {
+        guarded.push(path);
+        expect([path, "height" in body, "hash" in body]).toEqual([path, false, false]);
+        body = new Proxy(body, {
+          get: (target, key) => {
+            if (key === "height" || key === "hash") throw new Error(`read the top-level ${key} of ${path}`);
+            return Reflect.get(target, key) as unknown;
+          },
+        });
+      }
+      const response = {
+        ok: answer.ok,
+        status: answer.status,
+        statusText: answer.statusText,
+        json: async () => body,
+        get headers(): Headers {
+          throw new Error(`read the headers of ${path}`);
+        },
+      };
+      return response as unknown as Response;
+    };
+    const p = umbradbPublicDataProvider({ url: "http://umbradb.test/", fetch, pollIntervalMs: POLL });
+    expect((await p.queryBlock({ type: "blockHeight", blockHeight: 4 }))?.height).toBe(4);
+    expect(balanceOf((await p.queryContractState(ADDRESS))!.contractState.serialize())).toBe(30n);
+    expect(await p.queryDeployContractState(ADDRESS)).not.toBeNull();
+    expect((await p.watchForDeployTxData(ADDRESS)).blockHeight).toBe(5);
+    expect(await p.queryContractEvents({ contractAddress: ADDRESS, transactionHash: hash.slice(2) })).toHaveLength(2);
+    expect([...new Set(guarded)].sort()).toEqual(["/chain/block", "/chain/transaction", "/contracts/deploy", "/contracts/state"]);
   });
 
   it("refuses fieldPrefixes before any request", async () => {
@@ -509,6 +593,58 @@ describe("contract events", () => {
   it("fails a read whose event the server could not decode, naming the fieldsError", async () => {
     mock.addEvent(WIRE_ADDRESS, { ...miscEvent(10, 2, 9, 0), eventType: "UnshieldedSpend", fields: null, fieldsError: "too-short" });
     expectRefusal(await caught(() => provider().queryContractEvents({ contractAddress: ADDRESS, types: ["UnshieldedSpend"] })), /fieldsError too-short/);
+  });
+
+  it("gives raw as the route's data, whatever the event's physicalSegment", async () => {
+    const zeros = { name: `0x${"00".repeat(32)}`, payload: `0x${"00".repeat(256)}` };
+    // Height 10 holds three events whose physicalSegment is null, as events stored before the server kept it.
+    mock.mine();
+    mock.addEvent(WIRE_ADDRESS, { ...miscEvent(11, 0, 0, 5), physicalSegment: 2 });
+    mock.addEvent(WIRE_ADDRESS, { ...miscEvent(11, 0, 1, 6), physicalSegment: null });
+    // An all-zero struct: every byte dropped.
+    mock.addEvent(WIRE_ADDRESS, { ...miscEvent(11, 0, 2, 0), fields: zeros, data: "0x", physicalSegment: 1 });
+    // Any hex is passed through as it is.
+    mock.addEvent(WIRE_ADDRESS, { ...miscEvent(11, 0, 3, 7), data: "0x6d69646e696768743a07" });
+    // A Paused event has no fields to decode, so the server gives `{}` beside a null data; raw is a string all the same.
+    mock.addEvent(WIRE_ADDRESS, { ...miscEvent(11, 0, 4, 8), eventType: "Paused", fields: {}, data: null, physicalSegment: 1 });
+    const events = await provider().queryContractEvents({ contractAddress: ADDRESS, types: ["Misc", "Paused"], fromBlock: 10 });
+    expect(events.map((e) => e.raw)).toEqual([
+      "6d".repeat(32) + "1c".repeat(256),
+      "6d".repeat(32) + "1d".repeat(256),
+      "6d".repeat(32) + "1e".repeat(256),
+      "6d".repeat(32) + "05".repeat(256),
+      "6d".repeat(32) + "06".repeat(256),
+      "",
+      "6d69646e696768743a07",
+      "",
+    ]);
+    // The event is midnight-js's shape whatever the server sent: it has no segment.
+    for (const event of events.slice(0, 7)) expect(Object.keys(event).sort()).toEqual(Object.keys(events[0]!).sort());
+    for (const event of events) {
+      expect(event).not.toHaveProperty("physicalSegment");
+      expect(event).not.toHaveProperty("logicalSegment");
+    }
+    expect(events[7]).toMatchObject({ eventType: "Paused", raw: "", id: packPosition(11, 4, "logIndex") });
+    expect(events[7]).not.toHaveProperty("name");
+    expect(events[5]).toMatchObject({ name: "00".repeat(32), payload: "00".repeat(256), id: packPosition(11, 2, "logIndex") });
+  });
+
+  it("reads an event without data: the read fails on its fieldsError, not on the data", async () => {
+    for (const [logIndex, fieldsError] of [[7, "not-a-cell"], [9, "unknown-serialization"]] as const) {
+      mock.addEvent(WIRE_ADDRESS, { ...miscEvent(10, 2, logIndex, 0), eventType: "UnshieldedSpend", fields: null, fieldsError, data: null, physicalSegment: 1 });
+      const error = await caught(() => provider().queryContractEvents({ contractAddress: ADDRESS, types: ["UnshieldedSpend"] }));
+      expectRefusal(error, new RegExp(`log index ${logIndex} could not be decoded by the server \\(fieldsError ${fieldsError}\\)`));
+      mock.events.get(WIRE_ADDRESS)!.pop();
+    }
+  });
+
+  it("refuses data that is neither hex nor null", async () => {
+    for (const data of ["6d6d", "0xZZ", "0x6", 7, undefined]) {
+      mock.addEvent(WIRE_ADDRESS, { ...miscEvent(10, 2, 9, 0), eventType: "Paused", fields: {}, data: data as string });
+      const error = await caught(() => provider().queryContractEvents({ contractAddress: ADDRESS, types: ["Paused"] }));
+      expectRefusal(error, /GET \/contracts\/events answered events\[0\]\.data as /);
+      mock.events.get(WIRE_ADDRESS)!.pop();
+    }
   });
 
   it("streams events from an id, inclusive, then live, with no gap and no repeat", async () => {
@@ -603,7 +739,7 @@ describe("state streams", () => {
   it("ends a replay from the past with a plain refusal", async () => {
     for (const config of [{ type: "all" }, { type: "blockHeight", blockHeight: 3 }, { type: "txId", txId: "00" }] as const) {
       const { state } = collect(provider().contractStateObservable(ADDRESS, config));
-      expectRefusal(state.error, new RegExp(`replay of past contract states \\(${config.type}\\) needs the server's contract topics`));
+      expectRefusal(state.error, new RegExp(`replay of past contract states \\(${config.type}\\) is not implemented: this provider polls the state route`));
     }
     expect(mock.requests).toEqual([]);
   });
@@ -621,18 +757,18 @@ describe("state streams", () => {
 describe("plain refusals", () => {
   it("refuses watchForTxData for an id this provider did not submit, naming the hash-only lookup", async () => {
     const error = await caught(() => provider().watchForTxData("00ab"));
-    expectRefusal(error, /transaction id 00ab was not submitted through this provider.*by hash only.*keepSubmissions/);
+    expectRefusal(error, /transaction id 00ab was not submitted through this provider, which finds transactions by hash only.*keepSubmissions/);
     expect(mock.requests).toEqual([]);
   });
 
   it("passes the server's own text through, prefixed", async () => {
     const error = await caught(() => provider().queryContractEvents({ contractAddress: ADDRESS, fromBlock: 9, toBlock: 8 }));
-    expectRefusal(error, new RegExp(`GET /mod-contracts/v1/events for the events of contract ${WIRE_ADDRESS} answered 400 empty-range: fromHeight is above toHeight`));
+    expectRefusal(error, new RegExp(`GET /contracts/events for the events of contract ${WIRE_ADDRESS} answered 400 empty-range: fromHeight is above toHeight`));
   });
 
   it("checks an address before any request; the server refuses a malformed one invalid-request", async () => {
     const upper = `0x${"5C1F".repeat(16)}`;
-    const answer = await mock.fetch(`http://umbradb.test/mod-contracts/v1/state?address=${upper}`);
+    const answer = await mock.fetch(`http://umbradb.test/contracts/state?address=${upper}`);
     expect([answer.status, ((await answer.json()) as { error: { code: string } }).error.code]).toEqual([400, "invalid-request"]);
     mock.requests.length = 0;
     await expect(provider().queryContractState("5c1f")).rejects.toThrow();
@@ -649,13 +785,13 @@ describe("refusals of the served routes", () => {
     const empty = new MockUmbraDB(LedgerParameters.initialParameters().serialize(), 0);
     expect(await umbradbPublicDataProvider({ url: "http://umbradb.test", fetch: empty.fetch }).queryBlock()).toBeNull();
     const proxy = async () => new Response("upstream down", { status: 503, statusText: "Service Unavailable" });
-    expectRefusal(await caught(() => umbradbPublicDataProvider({ url: "http://umbradb.test", fetch: proxy }).queryBlock()), /mod-chain\/v1\/head for the head answered 503: Service Unavailable/);
+    expectRefusal(await caught(() => umbradbPublicDataProvider({ url: "http://umbradb.test", fetch: proxy }).queryBlock()), /\/chain\/head for the head answered 503: Service Unavailable/);
   });
 
   it("gives null for no-block and height-ahead only; a 404 without that code fails, naming the block", async () => {
     const noModule = async () => new Response(JSON.stringify({ error: { code: "not-found", message: "no route" } }), { status: 404 });
     const error = await caught(() => umbradbPublicDataProvider({ url: "http://umbradb.test", fetch: noModule }).queryBlock({ type: "blockHeight", blockHeight: 4 }));
-    expectRefusal(error, /mod-chain\/v1\/block for the block at height 4 answered 404 not-found: no route/);
+    expectRefusal(error, /\/chain\/block for the block at height 4 answered 404 not-found: no route/);
   });
 
   it("fails a state read at a height without stored parameters, naming the height, and never reads it as a missing contract", async () => {
@@ -680,7 +816,7 @@ describe("refusals of the served routes", () => {
     const { state, subscription } = collect(provider().contractStateObservable(ADDRESS, { type: "latest" }));
     await pollUntil(() => state.values.length === 1);
     expect(state.values[0]).toMatchObject({ blockHeight: 3, blockHash: blockHash(3).slice(2) });
-    expect(mock.requestsTo("/mod-chain/v1/block")).toEqual([]);
+    expect(mock.requestsTo("/chain/block")).toEqual([]);
     subscription.unsubscribe();
   });
 
@@ -697,7 +833,7 @@ describe("refusals of the served routes", () => {
   it("reads a toBlock above the head as the head, and a stream from above the head as nothing yet", async () => {
     mock.addEvent(WIRE_ADDRESS, miscEvent(10, 0, 0, 1));
     expect(await provider().queryContractEvents({ contractAddress: ADDRESS, fromBlock: 9, toBlock: 50 })).toHaveLength(1);
-    expect(mock.requests.at(-1)).toBe(`/mod-contracts/v1/events?address=${WIRE_ADDRESS}&fromHeight=9&toHeight=50&limit=100`);
+    expect(mock.requests.at(-1)).toBe(`/contracts/events?address=${WIRE_ADDRESS}&fromHeight=9&toHeight=50&limit=100`);
     const { state, subscription } = collect(provider().contractEventsObservable({ contractAddress: ADDRESS }, { startAt: { fromBlock: 12 } }));
     await pollUntil(() => false, 2);
     expect(state.values).toEqual([]);
@@ -719,7 +855,7 @@ describe("refusals of the served routes", () => {
 
   it("passes the cursor refusals through", async () => {
     for (const [cursor, code] of [["bm90LWpzb24", "invalid-cursor"], ["a+b", "invalid-request"]] as const) {
-      const answer = await mock.fetch(`http://umbradb.test/mod-contracts/v1/events?address=${WIRE_ADDRESS}&cursor=${encodeURIComponent(cursor)}`);
+      const answer = await mock.fetch(`http://umbradb.test/contracts/events?address=${WIRE_ADDRESS}&cursor=${encodeURIComponent(cursor)}`);
       expect([answer.status, ((await answer.json()) as { error: { code: string } }).error.code]).toEqual([400, code]);
     }
   });

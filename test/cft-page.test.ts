@@ -194,7 +194,7 @@ describe("the CFT through a connector wallet", () => {
     expect(renamed.metadata.identities[0]?.fields).toMatchObject({ name: "Test Dollar 2", symbol: "TUSD2" });
     const byHash = await readMetadata(session.umbra, client.address, first.txHash);
     expect(byHash.events).toHaveLength(1);
-    expect(db.requestsTo("/mod-chain/v1/transaction").some((r) => r.endsWith(`hash=0x${first.txHash}`))).toBe(true);
+    expect(db.requestsTo("/chain/transaction").some((r) => r.endsWith(`hash=0x${first.txHash}`))).toBe(true);
 
     // Without a hash, both events apply in chain order: the identity carries the later name.
     const all = await readMetadata(session.umbra, client.address);

@@ -66,7 +66,9 @@ const toContractEvent = (row: EventRow, contractAddress: string, maxId: number):
     protocolVersion: row.protocolVersion,
     contractAddress,
     transactionId: packPosition(row.height, row.txIndex, "txIndex"),
-    raw: row.data,
+    // UmbraDB's bytes, not the official indexer's, which no midnight-js code reads: the logged value's atom. "" when
+    // UmbraDB gave none (null); an all-zero value's atom is empty too.
+    raw: row.data ?? "",
   };
   // The field names and kinds were checked against the event type where the answer was read.
   return { ...base, ...row.fields, eventType: row.eventType } as ContractEvent;
@@ -106,20 +108,27 @@ const readEvents = async (
   return { rows, next: point, snapshotHeight };
 };
 
-/** The events of one transaction, by its hash: the transaction route gives where it is, the events route the rest. */
+/**
+ * The events of one transaction, by its hash: the transaction route gives where it is, the events route the rest. Every
+ * event of the result carries one bound, the height the first events request was read at; a hash no stored transaction
+ * in the filter's heights has sends no events request.
+ */
 const transactionEvents = async (routes: Routes, filter: ContractEventQueryFilter, transactionHash: string): Promise<ContractEvent[]> => {
   const located = await routes.transaction(transactionHash);
-  const maxId = maxIdAt(located.readHeight);
-  const address = plainHex(filter.contractAddress);
-  const events: ContractEvent[] = [];
-  for (const row of located.rows) {
+  const found: EventRow[] = [];
+  let boundHeight: number | undefined;
+  for (const row of located) {
     if (filter.fromBlock !== undefined && row.height < filter.fromBlock) continue;
     if (filter.toBlock !== undefined && row.height > filter.toBlock) continue;
     const atHeight = { ...filter, fromBlock: row.height, toBlock: row.height };
-    const { rows } = await readEvents(routes, atHeight, undefined, Number.POSITIVE_INFINITY);
-    for (const event of rows) if (event.txIndex === row.txIndex) events.push(toContractEvent(event, address, maxId));
+    const { rows, snapshotHeight } = await readEvents(routes, atHeight, undefined, Number.POSITIVE_INFINITY);
+    boundHeight ??= snapshotHeight;
+    for (const event of rows) if (event.txIndex === row.txIndex) found.push(event);
   }
-  return events;
+  if (boundHeight === undefined) return [];
+  const maxId = maxIdAt(boundHeight);
+  const address = plainHex(filter.contractAddress);
+  return found.map((event) => toContractEvent(event, address, maxId));
 };
 
 const filterKey = (filter: ContractEventQueryFilter, limit: number, offset: number): string =>
