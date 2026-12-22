@@ -23,7 +23,8 @@ each prover key replaced by a few bytes certified by a rewritten manifest. `test
 `vite preview` on 10600, opens the page in headless Chrome with a stand-in wallet injected into `window.midnight`, and
 answers the UmbraDB URL with the tests' route mock and the wallet URL itself, so nothing leaves the machine. It checks:
 no console error at load; `crossOriginIsolated`; the wallet list (the stand-in with its icon, the Umbra web client shim,
-not a 3.x wallet); connect and the private state store on IndexedDB; the counter's deploy fetching its verifier keys
+not a 3.x wallet); connect and the private state store on IndexedDB; the UmbraDB test run at load; the log collapsed
+until opened; the counter's deploy fetching its verifier keys
 from the page's origin and reaching `balanceUnsealedTransaction` as hex, whose refusal the page shows with its code and
 reason. Then the stand-in carries transactions: it balances as the wallet does (its own intent at the lowest free
 segment, bound, in Node) and submits to a chain played with the route mock. The CFT panel deploys, registers A and B,

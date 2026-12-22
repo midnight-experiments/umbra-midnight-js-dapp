@@ -20,6 +20,9 @@ export type ConnectorFailure = {
 /** A finished connector call; `circuit` for the proving provider's `check` and `prove` of a contract circuit. */
 export type ConnectorCall = { readonly method: string; readonly ms: number; readonly failed: boolean; readonly circuit?: string };
 
+/** A connector call about to be made. */
+export type ConnectorStart = { readonly method: string; readonly circuit?: string };
+
 /** A connector error: an `Error`-like value told apart by `type`, as the connector API defines it. */
 export const isConnectorError = (error: unknown): error is APIError =>
   typeof error === "object" &&
@@ -31,6 +34,7 @@ export class ConnectorErrorLog {
   readonly #failures: ConnectorFailure[] = [];
   readonly #listeners = new Set<(failure: ConnectorFailure) => void>();
   readonly #callListeners = new Set<(call: ConnectorCall) => void>();
+  readonly #startListeners = new Set<(call: ConnectorStart) => void>();
   #seq = 0;
 
   /** The sequence number of the last failure recorded, 0 before any. */
@@ -54,6 +58,16 @@ export class ConnectorErrorLog {
     return () => this.#callListeners.delete(listener);
   }
 
+  /** Every connector call as it is made: what the page is waiting on the wallet for. */
+  onStart(listener: (call: ConnectorStart) => void): () => void {
+    this.#startListeners.add(listener);
+    return () => this.#startListeners.delete(listener);
+  }
+
+  starting(call: ConnectorStart): void {
+    for (const listener of this.#startListeners) listener(call);
+  }
+
   called(call: ConnectorCall): void {
     for (const listener of this.#callListeners) listener(call);
   }
@@ -75,6 +89,7 @@ const recording =
     const circuit = circuitOfArgs?.(...args);
     const done = (failed: boolean): void => log.called({ method, ms: performance.now() - started, failed, ...(circuit === undefined ? {} : { circuit }) });
     const started = performance.now();
+    log.starting({ method, ...(circuit === undefined ? {} : { circuit }) });
     try {
       const result = await call(...args);
       done(false);

@@ -49,6 +49,8 @@ const zkAssets = (): Plugin => {
     configureServer: use,
     configurePreviewServer: use,
     generateBundle() {
+      // The page's two headers on every path, in the form Cloudflare Pages and Netlify read; another host sets them its own way.
+      this.emitFile({ type: "asset", fileName: "_headers", source: `/*\n${Object.entries(ISOLATION_HEADERS).map(([name, value]) => `  ${name}: ${value}\n`).join("")}` });
       for (const sub of ZK_DIRS) {
         for (const file of readdirSync(resolve(COUNTER.dir, sub))) {
           const path = resolve(COUNTER.dir, sub, file);
