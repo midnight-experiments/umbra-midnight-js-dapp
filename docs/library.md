@@ -41,7 +41,7 @@ proof and zk config providers from it (`session.providersFor(<key URL>)`).
 ## Serving
 
 `vite.config.ts` serves the page with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy:
-require-corp` in dev and preview, on `127.0.0.1:10600`; the shim frames the wallet with `allow="cross-origin-isolated"`.
+require-corp` in dev and preview, on `127.0.0.1:10600`; the shim frames the wallet with `allow="cross-origin-isolated"` (the page's own frame adds `clipboard-write`, for the wallet's Copy buttons).
 The counter's `compiler/`, `keys/` and `zkir/` are served at `/zk/counter/` and copied into the build; the CFT's at
 `/zk/cft/` from `CFT_MANAGED_DIR`, not copied (see "Its keys" in [contracts.md](contracts.md#its-keys)).
 

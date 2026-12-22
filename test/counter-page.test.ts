@@ -19,7 +19,7 @@ import { attachCounter, COUNTER_PRIVATE_STATE_ID, deployCounter, readRound } fro
 import { describeError } from "../src/describe-error.js";
 import { disconnectedText, watchDisconnection } from "../src/disconnection.js";
 import { openSession, type Session, type SessionEvent } from "../src/providers.js";
-import { checkSettings, DEFAULT_SETTINGS, loadSettings, recallContract, rememberContract, saveSettings } from "../src/settings.js";
+import { checkSettings, DEFAULT_SETTINGS, defaultsFrom, loadSettings, recallContract, rememberContract, saveSettings } from "../src/settings.js";
 import { listWallets } from "../src/wallets.js";
 import { MockUmbraDB } from "./mock-umbradb.js";
 import { StandInWallet } from "./stand-in-wallet.js";
@@ -398,6 +398,13 @@ describe("settings", () => {
     const s = store();
     expect(loadSettings(s)).toEqual(DEFAULT_SETTINGS);
     expect(DEFAULT_SETTINGS).toEqual({ umbradbUrl: "http://127.0.0.1:10620", walletUrl: "http://127.0.0.1:10610/connector.html", networkId: "preprod" });
+    // A build names its own: each one given replaces the local one.
+    expect(defaultsFrom({ VITE_UMBRADB_URL: "https://umbradb.example.org", VITE_WALLET_URL: " https://wallet.example.org/connector.html ", VITE_NETWORK_ID: "preview" })).toEqual({
+      umbradbUrl: "https://umbradb.example.org",
+      walletUrl: "https://wallet.example.org/connector.html",
+      networkId: "preview",
+    });
+    expect(defaultsFrom({ VITE_NETWORK_ID: "", VITE_UMBRADB_URL: undefined })).toEqual(DEFAULT_SETTINGS);
     saveSettings(s, { umbradbUrl: "https://umbradb.example.org", walletUrl: "https://wallet.example.org/connector.html", networkId: "preview" });
     expect(loadSettings(s).networkId).toBe("preview");
     s.setItem("umbra-dapp-example:settings", "not json");

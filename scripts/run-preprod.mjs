@@ -61,11 +61,11 @@ const PAGE = {
     attached: "#cft-attached",
     "register-a": "#cft-register-a",
     "register-b": "#cft-register-b",
-    "mint-a": "#cft-mint-a",
-    "mint-b": "#cft-mint-b",
+    "mint-a": "#cft-mint",
+    "mint-b": "#cft-mint",
     mintAmount: "#cft-mint-amount",
-    "transfer-ab": "#cft-transfer-ab",
-    "transfer-ba": "#cft-transfer-ba",
+    "transfer-ab": "#cft-transfer",
+    "transfer-ba": "#cft-transfer",
     transferAmount: "#cft-transfer-amount",
     "sweep-a": "#cft-sweep-a",
     "sweep-b": "#cft-sweep-b",
@@ -76,7 +76,11 @@ const PAGE = {
     "read-balances": "#cft-read-balances",
     balances: "#cft-balances",
     metadata: "#cft-metadata",
+    /** Pressed before the call's button: whom a mint goes to, which way a transfer goes. */
+    pick: { "mint-a": "#cft-mint-to-a", "mint-b": "#cft-mint-to-b", "transfer-ab": "#cft-transfer-dir-ab", "transfer-ba": "#cft-transfer-dir-ba" },
+    detach: "#cft-detach",
   },
+  counterDetach: "#counter-detach",
 };
 
 /** The page's step-log names (`log.step(name, …)`); a finished step's line reads `<name> (<ms> ms)…`. */
@@ -984,7 +988,12 @@ try {
   /** Clicks a page button once the wallet's frame does not cover the page and the button is enabled. */
   const clickPage = async (selector) => {
     await page.waitForFunction((s) => document.querySelector(s)?.hidden !== false, { polling: "mutation", timeout: ACTION_MS }, PAGE.shimFrame);
-    await page.waitForSelector(`${selector}:not([disabled])`, { timeout: ACTION_MS });
+    // A contract's controls are in its tab; the other tab's are in the page but not on screen.
+    await page.evaluate((s) => {
+      const panel = document.querySelector(s)?.closest("[role='tabpanel']");
+      if (panel?.hidden) document.querySelector(`[aria-controls="${panel.id}"]`)?.click();
+    }, selector);
+    await page.waitForSelector(`${selector}:not([disabled])`, { visible: true, timeout: ACTION_MS });
     await page.click(selector);
   };
 
@@ -1030,6 +1039,10 @@ try {
   };
 
   const text = (selector) => page.$eval(selector, (e) => ("value" in e && e.tagName !== "OUTPUT" ? e.value : e.textContent) ?? "");
+  /** What a table or a block of the page shows, as the plain text the page keeps beside it. */
+  const shown = (selector) => page.$eval(selector, (e) => e.dataset.text ?? "");
+  /** Attach is offered only while no contract is attached: a panel that holds one lets go of it first. */
+  const detach = (selector) => page.evaluate((s) => document.querySelector(`${s}:not([disabled])`)?.checkVisibility() && document.querySelector(s).click(), selector);
 
   // ── actions ─────────────────────────────────────────────────────────────────────────────────────────────────
   const deployed = { counter: undefined, cft: undefined };
@@ -1290,6 +1303,7 @@ try {
         const remembered = (await text(PAGE.counter.address)).trim();
         entry.values.remembered = remembered;
         if (deployed.counter !== undefined) entry.checks.push({ name: "the page remembered the deployed address", pass: remembered === deployed.counter, detail: { remembered, deployed: deployed.counter } });
+        await detach(PAGE.counterDetach);
         await pageAction(entry, PAGE.counter.attach, PAGE_STEPS.counterAttach, { follow: PAGE_STEPS.readRound });
         entry.values.attached = (await text(PAGE.counter.attached)).trim();
         entry.values.round = (await text(PAGE.counter.round)).trim();
@@ -1324,15 +1338,16 @@ try {
         if (entry.result === "stopped") return;
         deployed.cft = (await text(PAGE.cft.address)).trim();
         entry.values.address = deployed.cft;
-        entry.values.balances = await text(PAGE.cft.balances);
+        entry.values.balances = await shown(PAGE.cft.balances);
         entry.checks.push({ name: "a contract address is shown", pass: /^[0-9a-f]{64}$/.test(deployed.cft), detail: deployed.cft });
       }, { transaction: true }),
 
     "cft.attach": () =>
       step("cft: attach by the remembered address", async (entry) => {
+        await detach(PAGE.cft.detach);
         await pageAction(entry, PAGE.cft.attach, PAGE_STEPS.cftAttach, { follow: PAGE_STEPS.cftBalances });
         entry.values.attached = await text(PAGE.cft.attached);
-        entry.values.balances = await text(PAGE.cft.balances);
+        entry.values.balances = await shown(PAGE.cft.balances);
       }),
 
     ...Object.fromEntries(
@@ -1353,9 +1368,10 @@ try {
           step(`cft: ${label}`, async (entry) => {
             if (id.startsWith("mint")) await page.$eval(PAGE.cft.mintAmount, (i, v) => (i.value = v), args["mint-amount"]);
             if (id.startsWith("transfer")) await page.$eval(PAGE.cft.transferAmount, (i, v) => (i.value = v), args["transfer-amount"]);
+            if (PAGE.cft.pick[id] !== undefined) await page.$eval(PAGE.cft.pick[id], (choice) => choice.click());
             await pageAction(entry, PAGE.cft[id], PAGE_STEPS.cftCall(label), { follow: PAGE_STEPS.cftBalances, transaction: true });
             if (entry.result === "stopped") return;
-            entry.values.balances = await text(PAGE.cft.balances);
+            entry.values.balances = await shown(PAGE.cft.balances);
             if (expect !== undefined) entry.checks.push({ name: expect.name, pass: expect.test(entry.values.balances), detail: entry.values.balances });
           }, { transaction: true }),
       ]),
@@ -1365,14 +1381,14 @@ try {
       step("cft: publishMetadata, read back by transaction hash", async (entry) => {
         const line = await pageAction(entry, PAGE.cft.publish, PAGE_STEPS.cftPublish, { transaction: true });
         if (entry.result === "stopped") return;
-        entry.values.metadata = await text(PAGE.cft.metadata);
+        entry.values.metadata = await shown(PAGE.cft.metadata);
         entry.checks.push({ name: "the page read the event back by its transaction hash", pass: /event read back by transactionHash/.test(line.text), detail: line.text });
       }, { transaction: true }),
 
     "cft.read-metadata": () =>
       step("cft: read the metadata through events", async (entry) => {
         await pageAction(entry, PAGE.cft["read-metadata"], PAGE_STEPS.cftMetadata);
-        entry.values.metadata = await text(PAGE.cft.metadata);
+        entry.values.metadata = await shown(PAGE.cft.metadata);
         const events = Number(/"events":\s*(\d+)/.exec(entry.values.metadata)?.[1] ?? 0);
         entry.checks.push({ name: "at least one metadata event is read", pass: events >= 1, detail: events });
       }),
@@ -1380,7 +1396,7 @@ try {
     "cft.read-balances": () =>
       step("cft: read both balances", async (entry) => {
         await pageAction(entry, PAGE.cft["read-balances"], PAGE_STEPS.cftBalances);
-        entry.values.balances = await text(PAGE.cft.balances);
+        entry.values.balances = await shown(PAGE.cft.balances);
         entry.checks.push({ name: "both accounts are registered", pass: !/not registered/.test(entry.values.balances), detail: entry.values.balances });
       }),
   };

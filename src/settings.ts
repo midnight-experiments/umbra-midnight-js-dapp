@@ -11,11 +11,24 @@ export type Settings = {
   readonly networkId: string;
 };
 
-export const DEFAULT_SETTINGS: Settings = {
-  umbradbUrl: "http://127.0.0.1:10620",
-  walletUrl: "http://127.0.0.1:10610/connector.html",
-  networkId: "preprod",
+/**
+ * The defaults of a build: the addresses and the network it was given (`VITE_UMBRADB_URL`, `VITE_WALLET_URL`,
+ * `VITE_NETWORK_ID`), each this machine's local one when not given.
+ */
+export const defaultsFrom = (env: Readonly<Record<string, unknown>>): Settings => {
+  const given = (name: string, local: string): string => {
+    const value = env[name];
+    return typeof value === "string" && value.trim() !== "" ? value.trim() : local;
+  };
+  return {
+    umbradbUrl: given("VITE_UMBRADB_URL", "http://127.0.0.1:10620"),
+    walletUrl: given("VITE_WALLET_URL", "http://127.0.0.1:10610/connector.html"),
+    networkId: given("VITE_NETWORK_ID", "preprod"),
+  };
 };
+
+// Vite gives a build's variables in `import.meta.env`; a script run by Node has none.
+export const DEFAULT_SETTINGS: Settings = defaultsFrom((import.meta as { env?: Record<string, unknown> }).env ?? {});
 
 /** The part of `Storage` the page uses. */
 export type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;

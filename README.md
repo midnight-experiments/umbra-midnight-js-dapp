@@ -23,7 +23,7 @@ npm run build && npm run preview    # the built page on the same address
 ```
 
 In the page: Connect on a listed wallet, Deploy the counter or Attach to an address, then call `increment`,
-`decrement` or `reset`. The log on the right shows each step and its time. [docs/using.md](docs/using.md) walks
+`decrement` or `reset`. The log, a panel on the right edge, shows each step and its time. [docs/using.md](docs/using.md) walks
 through the page.
 
 ## Configuration
@@ -35,6 +35,14 @@ The page's Settings are kept in local storage:
 | UmbraDB URL | `http://127.0.0.1:10620` | Every chain read of the page |
 | Wallet URL | `http://127.0.0.1:10610/connector.html` | The Umbra web client's connector page |
 | Network | `preprod` | The network the wallet connects to and transactions are built for |
+
+A build takes other defaults from `VITE_UMBRADB_URL`, `VITE_WALLET_URL` and `VITE_NETWORK_ID`, for a deployment:
+
+```sh
+VITE_NETWORK_ID=preview VITE_UMBRADB_URL=https://<umbradb> VITE_WALLET_URL=https://<wallet>/connector.html npm run build
+```
+
+`dist/` is then a static site; what its host must send and hold: [docs/using.md](docs/using.md#deploying-a-build).
 
 The CFT panel also needs `CFT_MANAGED_DIR` set before `npm run dev`: the `contract/managed` directory of a
 [cft-client](https://github.com/SundaeSwap-finance/cft-client) checkout, compiled with Compact 0.36.1

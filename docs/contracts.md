@@ -31,6 +31,9 @@ page's fixed, public password, so not protected), never shown or logged. A deplo
 | Read metadata | none: the provider's events, `Misc`, classified as MIP-0018 | |
 | Attach | none: every account whose secrets this browser's store holds for the address | |
 
+The balances are a table with one row an account: spendable, pending and memos, in the token's decimals with the raw
+units under them. A row offers `register` until its account is registered, then `sweep` and `clearMemos`.
+
 Each action is a step in the log with its status and duration. Each proof has its own line: the time from the page's
 `prove` call to the wallet's answer, per circuit. The wallet's memory is in another origin's frame, which the page
 cannot measure; the line says so, and the wallet reports it. Each artifact fetched for the wallet has a line with its

@@ -208,7 +208,7 @@ try {
   check("wallet list: the stand-in with its icon", wallets.some((w) => w.name === "Headless stand-in" && w.img?.startsWith("data:image/svg+xml")), wallets);
   check("wallet list: the Umbra web client shim", wallets.some((w) => w.name === "Umbra web client"), wallets);
   check("wallet list: the 3.x wallet left out", !wallets.some((w) => w.key === "older-wallet"), wallets);
-  check("the shim's iframe embedded with allow=cross-origin-isolated", await page.$eval("iframe", (f) => f.getAttribute("allow") === "cross-origin-isolated" && f.src.startsWith("http://127.0.0.1:10610/")));
+  check("the shim's iframe embedded with allow=cross-origin-isolated", await page.$eval("iframe", (f) => (f.getAttribute("allow") ?? "").split(";").some((part) => part.trim() === "cross-origin-isolated") && f.src.startsWith("http://127.0.0.1:10610/")));
 
   await page.click("#wallets .wallet[data-key='headless-stand-in'] .wallet-connect");
   await page.waitForFunction(() => /connected to|failed/.test(document.querySelector("#session-status")?.textContent ?? ""), { timeout: STEP_TIMEOUT_MS });
@@ -217,6 +217,8 @@ try {
   const databases = await page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name));
   check("level opened its IndexedDB database", databases.some((name) => name?.startsWith("level-js-") || name?.includes("midnight")), databases);
   check("the page asks for no password", (await page.$("#password")) === null);
+  check("the page tested its UmbraDB by itself", /block/.test(await page.$eval("#umbradb-pill", (pill) => pill.textContent)), await page.$eval("#umbradb-test-result", (o) => o.textContent));
+  check("the log is a collapsed rail until it is opened", await page.$eval("#log-panel", (panel) => panel.querySelector(".log-body").hidden && !panel.querySelector("#log-open").hidden));
 
   await page.click("#counter-deploy");
   await page.waitForFunction(() => [...document.querySelectorAll(".log li")].some((li) => /deploy counter \(/.test(li.textContent ?? "")), { timeout: STEP_TIMEOUT_MS });
@@ -225,6 +227,7 @@ try {
   const deployTx = await page.evaluate(() => window.__standInDeploy);
   check("the deploy reached balanceUnsealedTransaction as hex without 0x", deployTx !== undefined && /^[0-9a-f]+$/.test(deployTx.head) && deployTx.length % 2 === 0, deployTx);
   check("the page shows the connector error's code and reason", /Rejected: the headless stand-in stops before balancing/.test(report.deployLog));
+  check("the refusal is shown beside the controls too", await page.$eval(".refusal", (banner) => !banner.hidden && /Rejected: the headless stand-in stops before balancing/.test(banner.textContent)));
   check("the counter's verifier keys came from the page's origin", ["increment", "decrement", "reset"].every((c) => report.keyRequests.includes(`/zk/counter/keys/${c}.verifier`)), report.keyRequests);
   check("the page never asked the wallet for its configuration", !report.walletCalls.some((c) => c.method === "getConfiguration"));
 
@@ -234,7 +237,9 @@ try {
     window.__standInMode = "carry";
   });
   /** Clicks a button and waits for its step's last log line; gives the line. */
-  const step = async (button, name) => {
+  const step = async (button, name, pick) => {
+    if (pick !== undefined) await page.click(pick);
+    await page.waitForSelector(`${button}:not([disabled])`, { visible: true, timeout: STEP_TIMEOUT_MS });
     await page.click(button);
     await page.waitForFunction(
       (n) => [...document.querySelectorAll(".log li")].some((li) => (li.dataset.status === "done" || li.dataset.status === "failed") && li.textContent.includes(`${n} (`)),
@@ -254,12 +259,15 @@ try {
     ["#cft-deploy", "deploy CFT"],
     ["#cft-register-a", "call register A"],
     ["#cft-register-b", "call register B"],
-    ["#cft-mint-a", "call mint to A"],
+    ["#cft-mint", "call mint to A", "#cft-mint-to-a"],
     ["#cft-sweep-a", "call sweep A"],
-    ["#cft-transfer-ab", "call transfer A → B"],
+    ["#cft-transfer", "call transfer A → B", "#cft-transfer-dir-ab"],
     ["#cft-publish", "call publishMetadata"],
   ];
-  for (const [button, name] of steps) if (!(await step(button, name))) break;
+  await page.click("#tab-cft");
+  for (const [button, name, pick] of steps) if (!(await step(button, name, pick))) break;
+  report.cftBalances = await page.$eval("#cft-balances", (table) => table.dataset.text);
+  report.cftMetadata = await page.$eval("#cft-metadata", (shown) => shown.textContent);
   report.cftAsks = await page.evaluate(() => window.__standInAsks);
   report.cftLog = await page.$$eval(".log li", (items) => items.map((li) => li.textContent.replace(/\s+/g, " ")).filter((t) => /proof of|key material|CFT|call /.test(t)).reverse());
   const walletCalls = await page.evaluate(() => window.__standInCalls);
@@ -276,6 +284,8 @@ try {
     registerAsks,
   );
   check(`CFT: steps completed (${report.cftSteps.filter((s) => s.done).length} of ${steps.length})`, report.cftSteps.length === steps.length && report.cftSteps.every((s) => s.done), report.cftSteps.map((s) => `${s.name}: ${s.done ? "done" : "failed"}`));
+  check("CFT: the balances table shows A's spendable 750 and B's pending 250", /^A\b.*spendable 750\b/m.test(report.cftBalances) && /^B\b.*pending 250\b/m.test(report.cftBalances), report.cftBalances);
+  check("CFT: the metadata read back names the token", /Example Token \(EXT\), 2 decimals/.test(report.cftMetadata), report.cftMetadata);
   check("CFT: no console error through the CFT steps", report.consoleErrors.length === errorsBefore, report.consoleErrors.slice(errorsBefore));
 } catch (error) {
   check("the run itself", false, error instanceof Error ? error.stack : String(error));

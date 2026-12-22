@@ -23,6 +23,7 @@
     "run:preprod:rehearse": "node --experimental-transform-types --no-warnings --import ./scripts/ts-resolve.mjs scripts/run-preprod.mjs --rehearse"
   },
   "dependencies": {
+    "@fontsource/outfit": "5.3.0",
     "@midnight-ntwrk/compact-runtime": "0.21.0",
     "@midnight-ntwrk/midnight-js-contracts": "5.0.1",
     "@midnight-ntwrk/midnight-js-dapp-connector-proof-provider": "5.0.1",

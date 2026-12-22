@@ -7,6 +7,8 @@ export type UmbradbTest = {
   readonly reached: boolean;
   /** One line for the page. */
   readonly text: string;
+  /** The head's height, when the server answered as UmbraDB with mod-chain. */
+  readonly height?: number;
   readonly details: readonly string[];
 };
 
@@ -57,7 +59,7 @@ export const testUmbradb = async (typedUrl: string, fetcher: Fetch = (url, init)
   const at = `block ${Number(height).toLocaleString("en-US")}${typeof body?.["blockTime"] === "string" ? ` of ${body["blockTime"]}` : ""}, protocol ${String(body?.["protocolVersion"])}`;
   if (!contracts) {
     const why = "failure" in state ? state.failure : `status ${state.status}${errorCode(state.body) === undefined ? "" : `, ${errorCode(state.body)}`}`;
-    return { reached: false, text: `UmbraDB answered in ${ms} ms (${at}), but mod-contracts did not: ${why}.`, details: [`GET ${base}/contracts/events`] };
+    return { reached: false, text: `UmbraDB answered in ${ms} ms (${at}), but mod-contracts did not: ${why}.`, height: Number(height), details: [`GET ${base}/contracts/events`] };
   }
-  return { reached: true, text: `Reached in ${ms} ms: ${at}; mod-chain and mod-contracts answer.`, details: [] };
+  return { reached: true, text: `Reached in ${ms} ms: ${at}; mod-chain and mod-contracts answer.`, height: Number(height), details: [] };
 };
