@@ -172,10 +172,12 @@ class Provider implements UmbraDBPublicDataProvider {
     return { protocolVersion: answer.block.protocolVersion, contractState: contractStateOf(answer.state.bytes, blockEra, what) };
   }
 
-  #withParameters(answer: StateAnswer, method: StateReadMethod): ContractStateAndParametersRead {
+  /** The state with the ledger parameters after the same block, asked for when the state's answer does not hold them. */
+  async #withParameters(answer: StateAnswer, method: StateReadMethod): Promise<ContractStateAndParametersRead> {
     const read = this.#contractStateRead(answer, method);
     const blockEra = eraOf(answer.block.protocolVersion, method);
-    return { ...read, ledgerParameters: parametersOf(answer.parameters, blockEra, `${method} at block ${answer.block.height}`) };
+    const parameters = answer.parameters ?? (await this.#routes.parameters(answer.block.height));
+    return { ...read, ledgerParameters: parametersOf(parameters, blockEra, `${method} at block ${answer.block.height}`) };
   }
 
   #balances(answer: StateAnswer): UnshieldedBalances {
@@ -213,7 +215,7 @@ class Provider implements UmbraDBPublicDataProvider {
   async queryZSwapAndContractState(address: ContractAddress, config?: BlockHeightConfig | BlockHashConfig): Promise<PublicStatesRead | null> {
     const answer = await this.#stateAtBlock(address, config);
     if (answer === null) return null;
-    const read = this.#withParameters(answer, "queryZSwapAndContractState");
+    const read = await this.#withParameters(answer, "queryZSwapAndContractState");
     if (read.ledgerParameters.era !== "v9" || read.contractState.era !== "v9") {
       throw new UmbraDBProviderError(
         `a ${read.contractState.era} contract state with ${read.ledgerParameters.era} parameters has no zswap state here; the provider builds ledger 9 zswap states only`,
