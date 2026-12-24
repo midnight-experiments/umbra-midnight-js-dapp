@@ -4,7 +4,10 @@
 //
 // As on the server, only the head and the events route name the committed height read at in the body (`height`,
 // `hash`); the block, transaction, state and deploy routes give it in response headers, which this stand-in does not
-// send (the provider reads none).
+// send (the provider does not read them).
+//
+// The state route answers JSON, as older servers do, or with `stateForm` "bytes" the state's bytes with the two blocks
+// in headers, as newer ones do. That form reads no ledger parameters: the parameters route gives them.
 //
 // Refusals are `{ error: { code, message } }`: a malformed parameter is 400 `invalid-request`; before any block,
 // every route is 503 `no-committed-height`.
@@ -86,6 +89,8 @@ export class MockUmbraDB {
   readonly stateRefusals = new Map<string, StateRefusal>();
   /** Below this height the server holds no ledger parameters: a state read there is 404 `height-not-stored`. */
   parametersFrom = 0;
+  /** The state route's form: JSON, or the state's bytes. */
+  stateForm: "json" | "bytes" = "json";
   /** Every request, as `path?query`. */
   readonly requests: string[] = [];
   parameters: string;
@@ -233,14 +238,36 @@ export class MockUmbraDB {
           const [status, message] = STATE_REFUSALS[refusal];
           return refuse(status, refusal, message);
         }
-        if (asked < this.parametersFrom) return refuse(404, "height-not-stored", "this database holds no ledger parameters at the height");
         const block = this.blocks[asked] as Block;
         const recorded = this.blocks[row.height] as Block;
+        if (this.stateForm === "bytes") {
+          return new Response(Uint8Array.from(row.bytes.slice(2).match(/../g) ?? [], (pair) => Number.parseInt(pair, 16)), {
+            headers: {
+              "content-type": "application/octet-stream",
+              "x-umbra-block-height": String(asked),
+              "x-umbra-block-hash": block.hash,
+              "x-umbra-block-version": String(block.protocolVersion),
+              "x-umbra-state-height": String(row.height),
+              "x-umbra-state-hash": recorded.hash,
+              "x-umbra-state-version": String(recorded.protocolVersion),
+            },
+          });
+        }
+        if (asked < this.parametersFrom) return refuse(404, "height-not-stored", "this database holds no ledger parameters at the height");
         return answer(200, {
           block: { height: String(asked), hash: block.hash, protocolVersion: block.protocolVersion },
           state: { height: String(row.height), hash: recorded.hash, protocolVersion: recorded.protocolVersion, bytes: row.bytes },
           parameters: this.parameters,
         });
+      }
+
+      case "/chain/parameters": {
+        const h = heightParam("height");
+        if (h === "bad") return refuse(400, "invalid-request", "input.height: expected digits");
+        const asked = h ?? head.height;
+        if (asked > head.height) return refuse(400, "height-ahead", "the height is above the committed height");
+        if (asked < this.parametersFrom) return refuse(404, "height-not-stored", "this database holds no ledger parameters at the height");
+        return answer(200, { height: String(asked), parameters: this.parameters });
       }
 
       case "/contracts/deploy": {

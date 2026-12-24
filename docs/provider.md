@@ -37,7 +37,7 @@ Addresses and hashes are sent as lowercase `0x` hex; every hex value returned is
 | `watchForContractState`, `watchForUnshieldedBalances` | `GET /contracts/state?address=`, polled |
 | `watchForTxData` | `GET /chain/transaction?hash=<kept hash>`, polled |
 | `watchForDeployTxData` | a kept deploy: as `watchForTxData`; otherwise `GET /contracts/deploy?address=`, polled, then `GET /chain/transaction?hash=<deploy txHash>` |
-| `contractStateObservable`, `unshieldedBalancesObservable` (`latest`) | `GET /contracts/state?address=`, polled; per skipped change `…&height=<R − 1>`; the recording block's hash is the answer's `state.hash` |
+| `contractStateObservable`, `unshieldedBalancesObservable` (`latest`) | `GET /contracts/state?address=`, polled; per skipped change `…&height=<R − 1>`; the recording block's hash is in the answer |
 | `queryContractEvents` | `GET /contracts/events?address=[&types=][&fromHeight=][&toHeight=]&limit=`, then `?address=&cursor=&limit=`; with `transactionHash`, first `GET /chain/transaction?hash=` |
 | `contractEventsObservable` | the events route, polled, from the height of the previous pass |
 
@@ -49,6 +49,11 @@ midnight-js's event and are not read.
 Every event of one answer carries the same `maxId`, the bound of the height the first events request was read at
 (the events route's `height`). With `transactionHash` that is the first events request after the transaction lookup;
 a hash with no stored transaction in the filter's heights gives `[]` and sends no events request.
+
+The state route's answer is the state's bytes, with the asked and the recording block in its `X-Umbra-Block-…` and
+`X-Umbra-State-…` headers, or, from an older server, JSON with the ledger parameters too. The provider reads both,
+told apart by the `Content-Type`. After the bytes, `queryContractState` and `queryZSwapAndContractState` also take
+`GET /chain/parameters?height=<the asked block's height>`; the other methods need no parameters.
 
 ### Refusals
 

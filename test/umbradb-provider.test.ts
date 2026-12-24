@@ -542,13 +542,14 @@ describe("contract events", () => {
     for (const event of events) expect(event.id).toBeLessThanOrEqual(event.maxId);
   });
 
-  it("reads no top-level height or hash of the block, transaction, state and deploy answers, and no response header", async () => {
+  it("reads no top-level height or hash of the block, transaction, state and deploy answers, and no response header but the state's Content-Type", async () => {
     const hash = miscEvent(5, 1, 0, 0).txHash;
     mock.addTransaction({ hash, height: 5, txIndex: 1, outcome: "success", segments: null });
     mock.setState(WIRE_ADDRESS, 3, stateBytes(30n));
     mock.addDeploy(WIRE_ADDRESS, { height: 5, txIndex: 1, txHash: hash, outcome: "success" });
-    // The stand-in's answers, with a read of those four bodies' top-level height or hash, and of any answer's headers,
-    // made to throw. As on the server, the four bodies hold neither field.
+    // The stand-in's answers, with a read of those four bodies' top-level height or hash, and of any answer's headers
+    // but the state's Content-Type, which says its form, made to throw. As on the server, the four bodies hold neither
+    // field.
     const guarded: string[] = [];
     const fetch = async (input: string): Promise<Response> => {
       const answer = await mock.fetch(input);
@@ -569,8 +570,11 @@ describe("contract events", () => {
         status: answer.status,
         statusText: answer.statusText,
         json: async () => body,
-        get headers(): Headers {
-          throw new Error(`read the headers of ${path}`);
+        headers: {
+          get: (name: string): string | null => {
+            if (path === "/contracts/state" && name.toLowerCase() === "content-type") return answer.headers.get(name);
+            throw new Error(`read the header ${name} of ${path}`);
+          },
         },
       };
       return response as unknown as Response;
@@ -695,6 +699,79 @@ describe("contract events", () => {
     await vi.advanceTimersByTimeAsync(0);
     expectRefusal(state.error, /fieldPrefixes is not implemented/);
     expect(mock.requests).toEqual([]);
+  });
+});
+
+describe("a server that answers states as bytes", () => {
+  beforeEach(() => {
+    mock.stateForm = "bytes";
+    mock.setState(WIRE_ADDRESS, 3, stateBytes(30n));
+    mock.setState(WIRE_ADDRESS, 8, stateBytes(80n));
+  });
+
+  it("gives the same reads as from the JSON, with the parameters of the block the state was asked at", async () => {
+    const reads = async () => {
+      const p = provider();
+      const latest = await p.queryContractState(ADDRESS);
+      const past = await p.queryZSwapAndContractState(ADDRESS, { type: "blockHeight", blockHeight: 5 });
+      return [latest, past].map((read) => ({
+        protocolVersion: read!.protocolVersion,
+        state: read!.contractState.serialize(),
+        parameters: read!.ledgerParameters.serialize(),
+      }));
+    };
+    const fromBytes = await reads();
+    expect(fromBytes.map((read) => balanceOf(read.state))).toEqual([80n, 30n]);
+    expect(mock.requests).toEqual([
+      `/contracts/state?address=${WIRE_ADDRESS}`,
+      "/chain/parameters?height=10",
+      `/contracts/state?address=${WIRE_ADDRESS}&height=5`,
+      "/chain/parameters?height=5",
+    ]);
+    mock.stateForm = "json";
+    expect(await reads()).toEqual(fromBytes);
+  });
+
+  it("asks for no parameters where a read gives none: the balances, the deploy's state, a wait and a stream", async () => {
+    mock.addDeploy(WIRE_ADDRESS, { height: 3, txIndex: 0, txHash: `0x${"7d".repeat(32)}`, outcome: "success" });
+    const p = provider();
+    expect(await p.queryUnshieldedBalances(ADDRESS)).toEqual([{ balance: 80n, tokenType: TOKEN }]);
+    expect(balanceOf((await p.queryDeployContractState(ADDRESS))!.contractState.serialize())).toBe(30n);
+    expect(balanceOf((await p.watchForContractState(ADDRESS)).contractState.serialize())).toBe(80n);
+    const { state, subscription } = collect(p.contractStateObservable(ADDRESS, { type: "latest" }));
+    await pollUntil(() => state.values.length === 1);
+    mock.mine(3);
+    mock.setState(WIRE_ADDRESS, 11, stateBytes(110n));
+    mock.setState(WIRE_ADDRESS, 13, stateBytes(130n));
+    await pollUntil(() => state.values.length === 3);
+    subscription.unsubscribe();
+    expect(state.values.map((v) => [v.blockHeight, v.blockHash, balanceOf(v.value.contractState.serialize())])).toEqual([
+      [8, blockHash(8).slice(2), 80n],
+      [11, blockHash(11).slice(2), 110n],
+      [13, blockHash(13).slice(2), 130n],
+    ]);
+    expect(mock.requestsTo("/chain/parameters")).toEqual([]);
+  });
+
+  it("reads the refusals as before, and fails with the server's words where it has no parameters", async () => {
+    expect(await provider().queryContractState("77".repeat(32))).toBeNull();
+    mock.parametersFrom = 6;
+    const error = await caught(() => provider().queryContractState(ADDRESS, { type: "blockHeight", blockHeight: 4 }));
+    expectRefusal(error, /\/chain\/parameters for the ledger parameters at height 4 answered 404 height-not-stored: this database holds no ledger parameters/);
+    mock.stateRefusals.set(WIRE_ADDRESS, "ledger-8-state");
+    expectRefusal(await caught(() => provider().queryContractState(ADDRESS)), /answered 501 ledger-8-state: the contract's state at the height was recorded under ledger 8/);
+  });
+
+  it("refuses an answer without a header that names a block, as a page sees one the server does not expose", async () => {
+    for (const name of ["X-Umbra-Block-Height", "X-Umbra-State-Hash", "X-Umbra-State-Version"]) {
+      const without = async (input: string) => {
+        const answer = await mock.fetch(input);
+        answer.headers.delete(name);
+        return answer;
+      };
+      const error = await caught(() => umbradbPublicDataProvider({ url: "http://umbradb.test", fetch: without }).queryUnshieldedBalances(ADDRESS));
+      expectRefusal(error, new RegExp(`GET /contracts/state answered ${name} as null`));
+    }
   });
 });
 

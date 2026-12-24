@@ -4,14 +4,18 @@
 // Conventions of the routes: byte values are lowercase `0x` hex; heights are decimal strings; indexes, sizes and
 // protocol versions are JSON numbers; a refusal is `{ "error": { "code", "message" } }` with an HTTP status. The
 // committed height an answer was read at is in its headers (`X-Umbra-Height`), which the provider does not read: the
-// head and the events route also give it in the body (`height`), and that is the one the provider uses. The codes the
-// provider acts on:
+// head and the events route also give it in the body (`height`), and that is the one the provider uses.
+//
+// The state route has two forms, told apart by the answer's `Content-Type`: a newer server answers the state's bytes
+// (`application/octet-stream`), with the asked and the recording block in headers and no ledger parameters, which the
+// parameters route gives; an older one answers JSON with all of it. The codes the provider acts on:
 //
 //   every route      503 no-committed-height (nothing committed yet); 400 invalid-request (a malformed parameter)
 //   head             503 no-committed-height → null
 //   block            400 height-ahead, 404 no-block → null
 //   state            404 contract-not-found → not found; 400 height-ahead → ahead; 404 height-not-stored,
 //                    501 ledger-8-state, 429 state-too-large → a failure with the server's words
+//   parameters       any → a failure with the server's words
 //   deploy           404 contract-not-found → null
 //   events           400 empty-range, cursor-mismatch, invalid-cursor, height-ahead (a cursor's pass) → a failure; a
 //                    toHeight above the committed height is read as it, a fromHeight above it gives an empty page
@@ -52,7 +56,8 @@ export type StateAnswer = {
     readonly hash: string;
     readonly bytes: Uint8Array;
   };
-  readonly parameters: Uint8Array;
+  /** The ledger parameters in force after `block`; undefined from a server that answers the state's bytes ({@link Routes.parameters}). */
+  readonly parameters: Uint8Array | undefined;
 };
 
 export type Deploy = {
@@ -173,6 +178,7 @@ const EVENT_FIELDS: Readonly<Record<ContractEventType, readonly (readonly [strin
 };
 
 const STATE = "GET /contracts/state";
+const PARAMETERS = "GET /chain/parameters";
 const DEPLOY = "GET /contracts/deploy";
 const EVENTS = "GET /contracts/events";
 const HEAD = "GET /chain/head";
@@ -226,6 +232,16 @@ const head = (route: string, field: string, value: unknown): Head => {
     height: height(route, `${field}.height`, o["height"]),
     hash: hex(route, `${field}.hash`, o["hash"]),
     protocolVersion: int(route, `${field}.protocolVersion`, o["protocolVersion"]),
+  };
+};
+
+/** The block the state route's headers name with `prefix`: `X-Umbra-Block-…` the asked one, `X-Umbra-State-…` the recording one. */
+const headOfHeaders = (headers: Headers, prefix: "X-Umbra-Block" | "X-Umbra-State"): Head => {
+  const version = headers.get(`${prefix}-Version`);
+  return {
+    height: height(STATE, `${prefix}-Height`, headers.get(`${prefix}-Height`)),
+    hash: hex(STATE, `${prefix}-Hash`, headers.get(`${prefix}-Hash`)),
+    protocolVersion: int(STATE, `${prefix}-Version`, version !== null && /^\d+$/.test(version) ? Number(version) : version),
   };
 };
 
@@ -294,8 +310,18 @@ const eventRow = (route: string, value: unknown, i: number): EventRow => {
   };
 };
 
+/** The refusal the server gave. */
+type Refused = { readonly ok: false; readonly error: UmbraDBRouteError };
 /** An answer that is not an error, or the refusal the server gave. */
-type Answer = { readonly ok: true; readonly body: Json } | { readonly ok: false; readonly error: UmbraDBRouteError };
+type Answer = { readonly ok: true; readonly body: Json } | Refused;
+
+const jsonOf = async (response: Response): Promise<unknown> => {
+  try {
+    return await response.json();
+  } catch {
+    return undefined;
+  }
+};
 
 export class Routes {
   readonly #base: string;
@@ -315,23 +341,30 @@ export class Routes {
     this.#fetch = fetchImpl;
   }
 
-  async #get(route: string, path: string, query: Record<string, string | undefined>, subject: string): Promise<Answer> {
+  /** The response to a `GET`, its body unread, or the refusal the server gave. */
+  async #send(
+    route: string,
+    path: string,
+    query: Record<string, string | undefined>,
+    subject: string,
+    accept = "application/json",
+  ): Promise<{ readonly ok: true; readonly response: Response } | Refused> {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v !== undefined) params.set(k, v);
     const search = params.size === 0 ? "" : `?${params.toString()}`;
-    const response = await this.#fetch(`${this.#base}${path}${search}`, { headers: { accept: "application/json" } });
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      body = undefined;
-    }
-    if (response.ok) return { ok: true, body: obj(route, "its body", body) };
+    const response = await this.#fetch(`${this.#base}${path}${search}`, { headers: { accept } });
+    if (response.ok) return { ok: true, response };
+    const body = await jsonOf(response);
     const error = typeof body === "object" && body !== null ? (body as Json)["error"] : undefined;
     const detail = typeof error === "object" && error !== null ? (error as Json) : {};
     const code = typeof detail["code"] === "string" ? detail["code"] : undefined;
     const message = typeof detail["message"] === "string" ? detail["message"] : response.statusText || "no message";
     return { ok: false, error: new UmbraDBRouteError(route, response.status, code, message, subject) };
+  }
+
+  async #get(route: string, path: string, query: Record<string, string | undefined>, subject: string): Promise<Answer> {
+    const answer = await this.#send(route, path, query, subject);
+    return answer.ok ? { ok: true, body: obj(route, "its body", await jsonOf(answer.response)) } : answer;
   }
 
   /** The latest stored block; null before the server has committed any. */
@@ -382,32 +415,49 @@ export class Routes {
    * A contract's state at a height (the latest committed one when omitted). `not-found` when no block at or below the
    * height touched the contract; `ahead` when the height is above the server's head. Any other refusal fails with the
    * server's words and the height: a height without a stored block or ledger parameters, a state recorded under
-   * ledger 8, a state larger than the server reads.
+   * ledger 8, a state larger than the server reads. A server that answers the bytes gives no `parameters`.
    */
   async state(address: string, at?: number): Promise<StateAnswer | "not-found" | "ahead"> {
     const wireAddress = toWire32(address, "contractAddress");
-    const answer = await this.#get(
+    const answer = await this.#send(
       STATE,
       "/contracts/state",
       { address: wireAddress, height: at === undefined ? undefined : String(at) },
       `contract ${wireAddress} at ${at === undefined ? "the committed height" : `height ${at}`}`,
+      "application/octet-stream, application/json",
     );
     if (!answer.ok) {
       if (answer.error.code === "contract-not-found") return "not-found";
       if (answer.error.code === "height-ahead") return "ahead";
       throw answer.error;
     }
-    const s = obj(STATE, "state", answer.body["state"]);
+    const { response } = answer;
+    if (response.headers.get("Content-Type")?.startsWith("application/octet-stream")) {
+      return {
+        block: headOfHeaders(response.headers, "X-Umbra-Block"),
+        state: { ...headOfHeaders(response.headers, "X-Umbra-State"), bytes: new Uint8Array(await response.arrayBuffer()) },
+        parameters: undefined,
+      };
+    }
+    const body = obj(STATE, "its body", await jsonOf(response));
+    const s = obj(STATE, "state", body["state"]);
     return {
-      block: head(STATE, "block", answer.body["block"]),
+      block: head(STATE, "block", body["block"]),
       state: {
         height: height(STATE, "state.height", s["height"]),
         protocolVersion: int(STATE, "state.protocolVersion", s["protocolVersion"]),
         hash: hex(STATE, "state.hash", s["hash"]),
         bytes: hexToBytes(hex(STATE, "state.bytes", s["bytes"])),
       },
-      parameters: hexToBytes(hex(STATE, "parameters", answer.body["parameters"])),
+      parameters: hexToBytes(hex(STATE, "parameters", body["parameters"])),
     };
+  }
+
+  /** The ledger parameters in force after the block at a height. Any refusal fails with the server's words. */
+  async parameters(at: number): Promise<Uint8Array> {
+    const answer = await this.#get(PARAMETERS, "/chain/parameters", { height: String(at) }, `the ledger parameters at height ${at}`);
+    if (!answer.ok) throw answer.error;
+    return hexToBytes(hex(PARAMETERS, "parameters", answer.body["parameters"]));
   }
 
   /** Where the contract at this address was deployed; null when no applied deploy created it. */

@@ -17,4 +17,6 @@ does not fall back to the older paths.
   The page is cross-origin isolated (`Cross-Origin-Embedder-Policy: require-corp`), and reads UmbraDB with CORS
   `fetch` calls from `http://127.0.0.1:10600` (plain `GET`s, no custom headers, so no preflight): every answer,
   errors included, must carry `Access-Control-Allow-Origin` with the page's origin or `*`. A CORS answer needs no
-  `Cross-Origin-Resource-Policy`. The provider reads no response header.
+  `Cross-Origin-Resource-Policy`. The provider reads the state route's `Content-Type` and, when it answers the
+  state's bytes, its `X-Umbra-Block-…` and `X-Umbra-State-…` headers, which `Access-Control-Expose-Headers` must name
+  (UmbraDB does).
