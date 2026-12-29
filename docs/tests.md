@@ -6,11 +6,12 @@ The unit tests, the headless Chrome check and the provider's smoke check. The ru
 ## The unit tests
 
 `test/` runs against `test/mock-umbradb.ts`, an in-process `fetch` that answers like the routes; no network. Waits and
-streams are driven with fake timers. `test/tx-optional-patch.test.ts` drives midnight-js's own `submitTx` to show the
-patched check. `test/counter-page.test.ts` runs the page's providers and the counter through midnight-js against
-`test/stand-in-wallet.ts` (a connector wallet that records its calls, asks for key material, answers proofs with
-empty proof bytes and binds without a fee) and `test/test-chain.ts` (each submitted transaction in a new block of the
-mock, deploys stored, calls' transcripts run on the contract state and their `Misc` logs stored as events).
+streams are driven with fake timers. `test/tx-optional.test.ts` drives midnight-js's own `submitTx` to check
+that the installed midnight-js packages accept a record without `tx`. `test/counter-page.test.ts` runs the page's
+providers and the counter through midnight-js against `test/stand-in-wallet.ts` (a connector wallet that records its
+calls, asks for key material, answers proofs with empty proof bytes and binds without a fee) and `test/test-chain.ts`
+(each submitted transaction in a new block of the mock, deploys stored, calls' transcripts run on the contract state
+and their `Misc` logs stored as events).
 The stand-in balances as the Umbra web client does: its own intent merged at the lowest segment the transaction leaves
 free (segment 2 for a deploy, 1 for a call), so the submission id is the balanced transaction's first identifier,
 which may be that intent's. `test/cft-page.test.ts` runs the CFT the same way, with the committed compiler output and

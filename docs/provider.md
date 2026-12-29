@@ -14,6 +14,24 @@ const providers = {
 };
 ```
 
+### The midnight-js it needs
+
+UmbraDB keeps no transaction bytes, so the provider leaves `tx` out of the record of a transaction it did not see
+submitted. midnight-js from npm refuses such a record, on `findDeployedContract` after a reload for one. A project
+that uses the provider therefore takes these two packages from
+[midnight-experiments/midnight-js](https://github.com/midnight-experiments/midnight-js), midnight-js 5.0.1 with `tx`
+optional, and every other midnight-js package from npm at 5.0.1:
+
+```json
+"@midnight-ntwrk/midnight-js-contracts": "https://github.com/midnight-experiments/midnight-js/releases/download/v5.0.1-umbradb.1/midnight-ntwrk-midnight-js-contracts-5.0.1-umbradb.1.tgz",
+"@midnight-ntwrk/midnight-js-types": "https://github.com/midnight-experiments/midnight-js/releases/download/v5.0.1-umbradb.1/midnight-ntwrk-midnight-js-types-5.0.1-umbradb.1.tgz"
+```
+
+List both: npm takes one that is left out from its registry, without the change and without a warning.
+`npm ls @midnight-ntwrk/midnight-js-contracts @midnight-ntwrk/midnight-js-types` shows `5.0.1+umbradb.1` for each.
+
+### Transaction records
+
 `keepSubmissions` must wrap the `MidnightProvider`: this provider finds transactions by hash only (it does not use
 UmbraDB's lookup by identifier), so `watchForTxData` knows only the ids of transactions submitted through the wrapper.
 A record of such a transaction carries the submitted handle as `tx`; any other record has no `tx`, and placeholders

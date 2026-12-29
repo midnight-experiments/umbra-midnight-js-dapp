@@ -1,6 +1,6 @@
-// The installed midnight-js carries the install-time change: a finalized-transaction record may leave `tx` out, and a
-// record that has a handle of the other era is still refused. Driven through midnight-js's own `submitTx`, which checks
-// the record `watchForTxData` gives after a submission.
+// The installed midnight-js packages let a finalized-transaction record leave `tx` out, as those of
+// https://github.com/midnight-experiments/midnight-js do, and still refuse a record whose handle is of the other era.
+// Driven through midnight-js's own `submitTx`, which checks the record `watchForTxData` gives after a submission.
 
 import { EraInvariantViolationError, submitTx } from "@midnight-ntwrk/midnight-js-contracts";
 import { LEDGER_TRANSACTION_TAGS, type LedgerEra, type TransactionStage } from "@midnight-ntwrk/midnight-js-protocol/version";
@@ -59,7 +59,7 @@ const providersAnswering = (record: FinalizedTxRead) => {
   return { providers, submit };
 };
 
-describe("tx optional in finalized-transaction records", () => {
+describe("the installed midnight-js: tx optional in finalized-transaction records", () => {
   it("accepts a record without tx after a submission", async () => {
     const { providers, submit } = providersAnswering(recordWithoutTx);
     const record = await submitTx(providers, { unprovenTx: handle("v9", "Unproven") });

@@ -9,7 +9,6 @@
     "node": ">=24"
   },
   "scripts": {
-    "postinstall": "node scripts/apply-patches.mjs",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
@@ -25,12 +24,12 @@
   "dependencies": {
     "@fontsource/outfit": "5.3.0",
     "@midnight-ntwrk/compact-runtime": "0.21.0",
-    "@midnight-ntwrk/midnight-js-contracts": "5.0.1",
+    "@midnight-ntwrk/midnight-js-contracts": "https://github.com/midnight-experiments/midnight-js/releases/download/v5.0.1-umbradb.1/midnight-ntwrk-midnight-js-contracts-5.0.1-umbradb.1.tgz",
     "@midnight-ntwrk/midnight-js-dapp-connector-proof-provider": "5.0.1",
     "@midnight-ntwrk/midnight-js-fetch-zk-config-provider": "5.0.1",
     "@midnight-ntwrk/midnight-js-level-private-state-provider": "5.0.1",
     "@midnight-ntwrk/midnight-js-protocol": "5.0.1",
-    "@midnight-ntwrk/midnight-js-types": "5.0.1",
+    "@midnight-ntwrk/midnight-js-types": "https://github.com/midnight-experiments/midnight-js/releases/download/v5.0.1-umbradb.1/midnight-ntwrk-midnight-js-types-5.0.1-umbradb.1.tgz",
     "@midnight-ntwrk/midnight-js-utils": "5.0.1",
     "@midnightntwrk/dapp-connector-api": "4.1.0",
     "@noble/hashes": "2.5.0",

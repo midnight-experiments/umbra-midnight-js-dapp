@@ -17,7 +17,7 @@ Connector wallet, by default the Umbra web client's connector page on port 10610
 checkout).
 
 ```sh
-npm ci                 # also applies patches/
+npm ci
 npm run dev            # the page: http://127.0.0.1:10600
 npm run build && npm run preview    # the built page on the same address
 ```
@@ -82,16 +82,18 @@ const providers = {
 };
 ```
 
-It reads UmbraDB's `/chain/…` and `/contracts/…` routes with `fetch` and nothing else of its platform. The requests
-each method makes and what it refuses: [docs/provider.md](docs/provider.md). The connector calls the page makes of the
-wallet: [docs/wallet.md](docs/wallet.md).
+It reads UmbraDB's `/chain/…` and `/contracts/…` routes with `fetch` and nothing else of its platform. A project that
+uses it needs the `midnight-js-contracts` and `midnight-js-types` packages of
+[midnight-experiments/midnight-js](https://github.com/midnight-experiments/midnight-js). How to install them, the
+requests each method makes and what it refuses: [docs/provider.md](docs/provider.md). The connector calls the page
+makes of the wallet: [docs/wallet.md](docs/wallet.md).
 
 ## How it is built
 
-Plain TypeScript and DOM, served by Vite, cross-origin isolated; every dependency is pinned to an exact version. A
-patch applied at install makes `tx` optional in
-midnight-js's finalized-transaction records, since UmbraDB keeps no transaction bytes. [docs/library.md](docs/library.md) describes each part, the providers, the serving, the patch and the copied
-connector shim.
+Plain TypeScript and DOM, served by Vite, cross-origin isolated; every dependency is pinned to an exact version.
+Those two midnight-js packages make `tx` optional in a finalized-transaction record, since UmbraDB keeps no
+transaction bytes. [docs/library.md](docs/library.md) describes each part, the providers, the serving, the midnight-js
+packages and the copied connector shim.
 
 ## Tests
 
@@ -112,6 +114,7 @@ it sends nothing unless told to.
 | [umbradb](https://github.com/midnightntwrk/umbradb) | The server the page reads the chain from |
 | [umbra-web-client](https://github.com/midnight-experiments/umbra-web-client) | The wallet whose connector page the page frames by default |
 | [midnight-js](https://github.com/midnightntwrk/midnight-js) | The library the page deploys and calls contracts with |
+| [midnight-experiments/midnight-js](https://github.com/midnight-experiments/midnight-js) | The releases of `midnight-js-contracts` and `midnight-js-types` this page installs |
 | [cft-client](https://github.com/SundaeSwap-finance/cft-client) | Where the CFT's compiled contract and keys come from |
 
 ## Licence

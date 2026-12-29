@@ -1,7 +1,7 @@
 # The code
 
 Each part of the repository, the providers the page builds, how the page is served, the copied connector shim, and
-the patch to midnight-js.
+the midnight-js packages it installs.
 
 ## The parts
 
@@ -19,9 +19,10 @@ the patch to midnight-js.
 - **`src/umbradb-provider/`**: a midnight-js `PublicDataProvider` that reads UmbraDB's chain routes
   (`/chain/…`) and contract routes (`/contracts/…`). It is self-contained, uses `fetch` and nothing
   else of its platform, and runs in a browser page and in Node 24.
-- **`patches/`**: a change to the installed midnight-js packages, applied at install, that makes `tx` optional in
-  finalized-transaction records. UmbraDB keeps no transaction bytes, so a record of a transaction the page did not
-  submit itself (an attach after a reload, for one) has no `tx`.
+
+UmbraDB keeps no transaction bytes, so a record of a transaction the page did not submit itself (an attach after a
+reload, for one) has no `tx`. The midnight-js packages the page installs accept such a record ("The midnight-js
+packages", below).
 
 ## The providers
 
@@ -76,18 +77,17 @@ When the wallet ends the connection (its page reloaded, or the user logged out i
 and later call of that connection `Disconnected`. The page ends its session at the first such failure, says so in the
 session line and the log, and offers "Connect again" for the same wallet.
 
-## The `tx`-optional patch
+## The midnight-js packages
 
-`scripts/apply-patches.mjs` applies each `patches/<scope>+<name>+<version>.patch` (a unified diff relative to the
-package root) to every installed copy of that package. It changes:
+`package.json` takes two packages from a release of
+[midnight-experiments/midnight-js](https://github.com/midnight-experiments/midnight-js/releases/tag/v5.0.1-umbradb.1),
+midnight-js 5.0.1 with `tx` optional; the other midnight-js packages come from npm at 5.0.1 and share them.
 
-| Package | File | Change |
-|---|---|---|
-| `@midnight-ntwrk/midnight-js-contracts` 5.0.1 | `dist/index.js` | `requireRecordHandle` returns a record without `tx` unchecked; a present handle is checked as before |
-| `@midnight-ntwrk/midnight-js-contracts` 5.0.1 | `dist/index.d.ts` | Doc comments of `TxFailedError` and the found contract's `public` |
-| `@midnight-ntwrk/midnight-js-types` 5.0.1 | `dist/index.d.ts` | `tx?` in `Ledger9FinalizedTxData` and `Ledger8FinalizedTxData`; doc of `FinalizedTxRead` |
+| Package | What differs from 5.0.1 |
+|---|---|
+| `@midnight-ntwrk/midnight-js-contracts` | A record without `tx` is accepted; a `tx` that is present is checked for its era |
+| `@midnight-ntwrk/midnight-js-types` | `tx?` in `Ledger9FinalizedTxData` and `Ledger8FinalizedTxData` |
 
-Both packages ship ES modules only (no CommonJS build). The script stops the install with a non-zero exit when an
-installed copy has another version or a hunk does not match exactly once; a second install finds the hunks applied
-and changes nothing. When midnight-js is upgraded, rewrite the patch for the new version, or drop it once a release
-carries the change.
+Their version is `5.0.1+umbradb.1`, which npm reads as 5.0.1. Keep both in `package.json`: npm takes one that is left
+out from its registry, without the change and without a warning. `test/tx-optional.test.ts` fails, in `npm test` and
+in `npm run typecheck`, when the installed packages do not have the change.
