@@ -3,7 +3,7 @@
 // on the contract's current state, as a node would, and its `Misc` logs become the block's events (the only event type
 // the contracts in these tests log).
 
-import { type AlignedValue, ContractCall, ContractDeploy, ContractState, CostModel, type Op, QueryContext } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import { type AlignedValue, ContractCall, ContractDeploy, ContractState, CostModel, type Op, QueryContext } from "@midnightntwrk/midnight-js-protocol/v9";
 
 import type { MockUmbraDB } from "./mock-umbradb.js";
 import type { FinalTransaction } from "./stand-in-wallet.js";

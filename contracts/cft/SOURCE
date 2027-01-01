@@ -1,4 +1,4 @@
-The files in this folder come from the CFT client, compiled there with Compact 0.36.1 (runtime 0.21.0):
+The files in this folder come from the CFT client, compiled with Compact 0.37.0 (runtime 0.22.0):
 
 repository: https://github.com/SundaeSwap-finance/cft-client
 commit: 1e801e1f500ffeb70d41a5da53ac3de256825da8
@@ -9,6 +9,9 @@ managed/contract/           contract/managed/contract/ (the generated JavaScript
 managed/compiler/           contract/managed/compiler/ (contract description and integrity manifest)
 managed/zkir/               contract/managed/zkir/
 managed/keys/*.verifier     contract/managed/keys/*.verifier
+
+The CFT client's own script compiles with Compact 0.36.1. Both compilers give the same ZKIR and the same keys, so a
+token deployed with either build works with the other. Only managed/contract/ and managed/compiler/ differ.
 
 The prover keys (12.3 MB to 180.4 MB, 349 MB with the rest) are not copied: the page serves the whole compiled
 directory from where it was built (CFT_MANAGED_DIR). The server refuses a directory whose manifest does not certify

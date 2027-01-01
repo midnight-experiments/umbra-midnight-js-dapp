@@ -1,4 +1,4 @@
-import { validatePassword } from "@midnight-ntwrk/midnight-js-utils";
+import { validatePassword } from "@midnightntwrk/midnight-js-utils";
 import { expect, it } from "vitest";
 
 import { STORE_PASSWORD } from "../src/store-password.js";

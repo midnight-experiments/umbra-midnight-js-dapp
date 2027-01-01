@@ -1,4 +1,4 @@
-import type { ContractAddress, RawTokenType, TransactionId } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import type { ContractAddress, RawTokenType, TransactionId } from "@midnightntwrk/midnight-js-protocol/v9";
 import type {
   BlockHashConfig,
   BlockHeightConfig,
@@ -20,7 +20,7 @@ import type {
   StateReadMethod,
   UnshieldedBalances,
   WatchOptions,
-} from "@midnight-ntwrk/midnight-js-types";
+} from "@midnightntwrk/midnight-js-types";
 import type { Observable } from "rxjs";
 
 import { contractStateOf, emptyZswapChainState, eraOf, parametersOf } from "./era.js";

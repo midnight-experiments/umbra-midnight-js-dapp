@@ -7,7 +7,7 @@
 // The contract must have been deployed under ledger 9 (the state route refuses a state recorded under ledger 8), have
 // a deploy record, and hold at least six events the server decodes: the script reads two pages of three.
 
-import { ContractState, LedgerParameters } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import { ContractState, LedgerParameters } from "@midnightntwrk/midnight-js-protocol/v9";
 
 import { UmbraDBProviderError, umbradbPublicDataProvider } from "../src/umbradb-provider/index.js";
 

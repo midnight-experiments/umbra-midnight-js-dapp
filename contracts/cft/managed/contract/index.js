@@ -1,5 +1,5 @@
 import * as __compactRuntime from '@midnight-ntwrk/compact-runtime';
-__compactRuntime.checkRuntimeVersion('0.21.0');
+__compactRuntime.checkRuntimeVersion('0.22.0');
 
 const _descriptor_0 = new __compactRuntime.CompactTypeUnsignedInteger(18446744073709551615n, 8);
 
@@ -2197,29 +2197,20 @@ export function ledger(stateOrChargedState) {
                                                                                                           alignment: _descriptor_14.alignment() } }] } },
                                                                                { dup: { n: 0 } },
                                                                                'type',
+                                                                               { branch: { skip: 2 } },
                                                                                { push: { storage: false,
                                                                                          value: __compactRuntime.StateValue.newCell({ value: _descriptor_14.toValue(1n),
                                                                                                                                       alignment: _descriptor_14.alignment() }).encode() } },
-                                                                               'eq',
-                                                                               { branch: { skip: 4 } },
-                                                                               { push: { storage: false,
-                                                                                         value: __compactRuntime.StateValue.newCell({ value: _descriptor_14.toValue(1n),
-                                                                                                                                      alignment: _descriptor_14.alignment() }).encode() } },
-                                                                               { swap: { n: 0 } },
-                                                                               { concat: { cached: false,
-                                                                                           n: (2+Number(__compactRuntime.maxAlignedSize(
-                                                                                                   _descriptor_8
-                                                                                                   .alignment()
-                                                                                                 ))) } },
-                                                                               { jmp: { skip: 2 } },
+                                                                               { jmp: { skip: 3 } },
                                                                                'pop',
                                                                                { push: { storage: false,
-                                                                                         value: __compactRuntime.StateValue.newCell(__compactRuntime.alignedConcat(
-                                                                                                                                      { value: _descriptor_14.toValue(0n),
-                                                                                                                                        alignment: _descriptor_14.alignment() },
-                                                                                                                                      { value: _descriptor_8.toValue({ ephemeralPk: ({x: 0n, y: 1n}), ct: 0n }),
-                                                                                                                                        alignment: _descriptor_8.alignment() }
-                                                                                                                                    )).encode() } },
+                                                                                         value: __compactRuntime.StateValue.newCell({ value: _descriptor_8.toValue({ ephemeralPk: ({x: 0n, y: 1n}), ct: 0n }),
+                                                                                                                                      alignment: _descriptor_8.alignment() }).encode() } },
+                                                                               { push: { storage: false,
+                                                                                         value: __compactRuntime.StateValue.newCell({ value: _descriptor_14.toValue(0n),
+                                                                                                                                      alignment: _descriptor_14.alignment() }).encode() } },
+                                                                               { popeq: { cached: true,
+                                                                                          result: undefined } },
                                                                                { popeq: { cached: true,
                                                                                           result: undefined } }]).value);
           },

@@ -6,9 +6,9 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { ProviderFailedError } from "@midnight-ntwrk/midnight-js-contracts";
-import { LedgerParameters } from "@midnight-ntwrk/midnight-js-protocol/v9";
-import { SucceedEntirely } from "@midnight-ntwrk/midnight-js-types";
+import { ProviderFailedError } from "@midnightntwrk/midnight-js-contracts";
+import { LedgerParameters } from "@midnightntwrk/midnight-js-protocol/v9";
+import { SucceedEntirely } from "@midnightntwrk/midnight-js-types";
 import { MemoryLevel } from "memory-level";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

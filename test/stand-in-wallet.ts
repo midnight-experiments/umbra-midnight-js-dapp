@@ -4,7 +4,7 @@
 // the intent is empty), binds, and hands each submitted transaction to a callback that plays the chain. Each method can
 // be made to fail once with a connector error.
 
-import { type Binding, CostModel, Intent, type Proof, type SignatureEnabled, Transaction, ZswapSecretKeys } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import { type Binding, CostModel, Intent, type Proof, type SignatureEnabled, Transaction, ZswapSecretKeys } from "@midnightntwrk/midnight-js-protocol/v9";
 import type { APIError, ConnectedAPI, ErrorCode, InitialAPI, KeyMaterialProvider, ProvingProvider } from "@midnightntwrk/dapp-connector-api";
 import { ShieldedAddress, ShieldedCoinPublicKey, ShieldedEncryptionPublicKey } from "@midnightntwrk/wallet-sdk-address-format";
 

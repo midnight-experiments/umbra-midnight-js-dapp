@@ -6,5 +6,5 @@ export {
   ContractState,
   Transaction,
   ZswapChainState,
-} from "@midnight-ntwrk/midnight-js-protocol/v9";
-export type { Intent, UnshieldedOffer } from "@midnight-ntwrk/midnight-js-protocol/v9";
+} from "@midnightntwrk/midnight-js-protocol/v9";
+export type { Intent, UnshieldedOffer } from "@midnightntwrk/midnight-js-protocol/v9";

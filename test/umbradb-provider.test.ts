@@ -6,8 +6,8 @@ import {
   Transaction,
   UnshieldedOffer,
   ZswapChainState,
-} from "@midnight-ntwrk/midnight-js-protocol/v9";
-import { LEDGER_TRANSACTION_TAGS } from "@midnight-ntwrk/midnight-js-protocol/version";
+} from "@midnightntwrk/midnight-js-protocol/v9";
+import { LEDGER_TRANSACTION_TAGS } from "@midnightntwrk/midnight-js-protocol/version";
 import {
   type ContractEvent,
   FailEntirely,
@@ -18,7 +18,7 @@ import {
   SegmentSuccess,
   SucceedEntirely,
   WatchTimeoutError,
-} from "@midnight-ntwrk/midnight-js-types";
+} from "@midnightntwrk/midnight-js-types";
 import type { Observable } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 

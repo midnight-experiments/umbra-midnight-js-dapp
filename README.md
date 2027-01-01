@@ -1,6 +1,6 @@
 # Umbra dApp example
 
-An example dApp page that deploys and calls Midnight contracts with midnight-js 5.0.1 through any DApp Connector 4.x
+An example dApp page that deploys and calls Midnight contracts with midnight-js 6.0.0 through any DApp Connector 4.x
 wallet, reading the chain from an [UmbraDB](https://github.com/midnightntwrk/umbradb) server instead of the Midnight
 indexer.
 
@@ -45,7 +45,7 @@ VITE_NETWORK_ID=preview VITE_UMBRADB_URL=https://<umbradb> VITE_WALLET_URL=https
 `dist/` is then a static site; what its host must send and hold: [docs/using.md](docs/using.md#deploying-a-build).
 
 The CFT panel also needs `CFT_MANAGED_DIR` set before `npm run dev`: the `contract/managed` directory of a
-[cft-client](https://github.com/SundaeSwap-finance/cft-client) checkout, compiled with Compact 0.36.1
+[cft-client](https://github.com/SundaeSwap-finance/cft-client) checkout, compiled with Compact 0.37.0
 ([docs/contracts.md](docs/contracts.md#its-keys)).
 
 ## UmbraDB server configuration

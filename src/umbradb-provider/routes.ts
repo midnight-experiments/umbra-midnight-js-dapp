@@ -20,7 +20,7 @@
 //   events           400 empty-range, cursor-mismatch, invalid-cursor, height-ahead (a cursor's pass) → a failure; a
 //                    toHeight above the committed height is read as it, a fromHeight above it gives an empty page
 
-import type { ContractEventAddress, ContractEventType } from "@midnight-ntwrk/midnight-js-types";
+import type { ContractEventAddress, ContractEventType } from "@midnightntwrk/midnight-js-types";
 
 import { UmbraDBProviderError, UmbraDBRouteError } from "./errors.js";
 import { fromWireHex, hexToBytes, toWire32 } from "./hex.js";

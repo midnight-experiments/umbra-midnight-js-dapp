@@ -26,7 +26,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { LedgerParameters } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import { LedgerParameters } from "@midnightntwrk/midnight-js-protocol/v9";
 import { ZswapSecretKeys } from "@midnightntwrk/ledger-v9";
 import { ShieldedAddress, ShieldedCoinPublicKey, ShieldedEncryptionPublicKey } from "@midnightntwrk/wallet-sdk-address-format";
 import puppeteer from "puppeteer-core";
