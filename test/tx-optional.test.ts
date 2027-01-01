@@ -2,8 +2,8 @@
 // https://github.com/midnight-experiments/midnight-js do, and still refuse a record whose handle is of the other era.
 // Driven through midnight-js's own `submitTx`, which checks the record `watchForTxData` gives after a submission.
 
-import { EraInvariantViolationError, submitTx } from "@midnight-ntwrk/midnight-js-contracts";
-import { LEDGER_TRANSACTION_TAGS, type LedgerEra, type TransactionStage } from "@midnight-ntwrk/midnight-js-protocol/version";
+import { EraInvariantViolationError, submitTx } from "@midnightntwrk/midnight-js-contracts";
+import { LEDGER_TRANSACTION_TAGS, type LedgerEra, type TransactionStage } from "@midnightntwrk/midnight-js-protocol/version";
 import {
   type FinalizedTxRead,
   type FinalizedTxRecord,
@@ -12,7 +12,7 @@ import {
   LedgerTransaction,
   type MidnightProviders,
   SucceedEntirely,
-} from "@midnight-ntwrk/midnight-js-types";
+} from "@midnightntwrk/midnight-js-types";
 import { describe, expect, it, vi } from "vitest";
 
 const handle = <S extends TransactionStage, E extends LedgerEra>(era: E, stage: S): LedgerTransaction<S, E> =>

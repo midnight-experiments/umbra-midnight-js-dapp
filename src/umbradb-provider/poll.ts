@@ -1,6 +1,6 @@
-import { InvalidArgumentError } from "@midnight-ntwrk/midnight-js-protocol/errors";
-import type { WatchOptions } from "@midnight-ntwrk/midnight-js-types";
-import { type WatchOperation, WatchTimeoutError } from "@midnight-ntwrk/midnight-js-types/errors";
+import { InvalidArgumentError } from "@midnightntwrk/midnight-js-protocol/errors";
+import type { WatchOptions } from "@midnightntwrk/midnight-js-types";
+import { type WatchOperation, WatchTimeoutError } from "@midnightntwrk/midnight-js-types/errors";
 
 /** The largest delay a timer can hold. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;

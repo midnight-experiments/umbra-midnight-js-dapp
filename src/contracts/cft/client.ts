@@ -2,8 +2,8 @@
 // deploys the token and is its minter. Each action checks what the contract would refuse first, with a plain message,
 // and records the account's amounts afterwards as hints for the next decryption.
 
-import { deployContract, findDeployedContract } from "@midnight-ntwrk/midnight-js-contracts";
-import type { ContractEventQueryFilter, MidnightProviders, PublicDataProvider } from "@midnight-ntwrk/midnight-js-types";
+import { deployContract, findDeployedContract } from "@midnightntwrk/midnight-js-contracts";
+import type { ContractEventQueryFilter, MidnightProviders, PublicDataProvider } from "@midnightntwrk/midnight-js-types";
 
 import { getAllContractEvents } from "../../umbradb-provider/index.js";
 import { type Classified, classifyEvent, type CommonFields, commonFieldRecords, commonFields, type Decoded, encodePayload, KIND } from "./mip0018.js";

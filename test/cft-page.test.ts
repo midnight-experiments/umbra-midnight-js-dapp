@@ -9,7 +9,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { LedgerParameters } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import { LedgerParameters } from "@midnightntwrk/midnight-js-protocol/v9";
 import { MemoryLevel } from "memory-level";
 import { beforeEach, describe, expect, it } from "vitest";
 

@@ -19,7 +19,7 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { LedgerParameters, Transaction } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import { LedgerParameters, Transaction } from "@midnightntwrk/midnight-js-protocol/v9";
 import { ZswapSecretKeys } from "@midnightntwrk/ledger-v9";
 import { ShieldedAddress, ShieldedCoinPublicKey, ShieldedEncryptionPublicKey } from "@midnightntwrk/wallet-sdk-address-format";
 

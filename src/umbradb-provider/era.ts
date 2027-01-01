@@ -1,11 +1,11 @@
-import { UnknownProtocolVersionError } from "@midnight-ntwrk/midnight-js-protocol/errors";
-import { LEDGER_ERAS, type LedgerEra, protocolVersionToLedger } from "@midnight-ntwrk/midnight-js-protocol/version";
+import { UnknownProtocolVersionError } from "@midnightntwrk/midnight-js-protocol/errors";
+import { LEDGER_ERAS, type LedgerEra, protocolVersionToLedger } from "@midnightntwrk/midnight-js-protocol/version";
 import {
   SerializedContractState,
   SerializedLedgerParameters,
   SerializedZswapChainState,
-} from "@midnight-ntwrk/midnight-js-types";
-import { ledgerVersionOfContractState, ledgerVersionOfLedgerParameters } from "@midnight-ntwrk/midnight-js-utils";
+} from "@midnightntwrk/midnight-js-types";
+import { ledgerVersionOfContractState, ledgerVersionOfLedgerParameters } from "@midnightntwrk/midnight-js-utils";
 
 import { UmbraDBProviderError } from "./errors.js";
 import { ZswapChainState } from "./ledger.js";

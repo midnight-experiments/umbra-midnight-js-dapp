@@ -7,10 +7,10 @@
 //   zkConfigProvider      the contract's keys, ZKIR and compiler description, fetched over HTTP
 //   privateStateProvider  level on IndexedDB, encrypted with the session's password, scoped by the coin public key
 
-import { dappConnectorWalletProviders } from "@midnight-ntwrk/midnight-js-dapp-connector-proof-provider";
-import { FetchZkConfigProvider } from "@midnight-ntwrk/midnight-js-fetch-zk-config-provider";
-import { type LevelFactory, levelPrivateStateProvider } from "@midnight-ntwrk/midnight-js-level-private-state-provider";
-import { CostModel } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import { dappConnectorWalletProviders } from "@midnightntwrk/midnight-js-dapp-connector-proof-provider";
+import { FetchZkConfigProvider } from "@midnightntwrk/midnight-js-fetch-zk-config-provider";
+import { type LevelFactory, levelPrivateStateProvider } from "@midnightntwrk/midnight-js-level-private-state-provider";
+import { CostModel } from "@midnightntwrk/midnight-js-protocol/v9";
 import type {
   FinalizedTx,
   FinalizedTxRead,
@@ -18,8 +18,8 @@ import type {
   MidnightProviders,
   PrivateStateProvider,
   WalletProvider,
-} from "@midnight-ntwrk/midnight-js-types";
-import { createMidnightProviders, validatePassword } from "@midnight-ntwrk/midnight-js-utils";
+} from "@midnightntwrk/midnight-js-types";
+import { createMidnightProviders, validatePassword } from "@midnightntwrk/midnight-js-utils";
 import type { ConnectedAPI } from "@midnightntwrk/dapp-connector-api";
 
 import { connectorProofProvider, type KeyMaterialEvent, pageKeyMaterial } from "./proving.js";

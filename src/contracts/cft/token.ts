@@ -6,7 +6,7 @@
 // store, so the witnesses read them from the private state of the account a call runs as. Balances are ElGamal
 // ciphertexts in the contract's state; the page decrypts them with the account's key.
 
-import { CompiledContract } from "@midnight-ntwrk/midnight-js-protocol/v9/compact-js";
+import { CompiledContract } from "@midnightntwrk/midnight-js-protocol/v9/compact-js";
 import {
   CompactTypeBytes,
   CompactTypeVector,
@@ -14,8 +14,8 @@ import {
   type JubjubPoint,
   persistentHash,
   type WitnessContext,
-} from "@midnight-ntwrk/midnight-js-protocol/v9/compact-runtime";
-import type { PublicDataProvider } from "@midnight-ntwrk/midnight-js-types";
+} from "@midnightntwrk/midnight-js-protocol/v9/compact-runtime";
+import type { PublicDataProvider } from "@midnightntwrk/midnight-js-types";
 
 import { Contract, type Ledger, ledger } from "../../../contracts/cft/managed/contract/index.js";
 import { decryptToPoint, discreteLog, secretToScalar } from "./oz-cft/decrypt.js";

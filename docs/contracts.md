@@ -7,8 +7,8 @@ served from.
 
 `contracts/counter/counter.compact` is midnight-js's `testkit-js/testkit-js-e2e/src/contract/counter.compact` at
 `v5.0.0`; the witness `privateIncrement` counts calls in the private state (`src/contracts/counter.ts`). It is
-compiled with Compact 0.36.1, whose output checks runtime 0.21.0, the `@midnight-ntwrk/compact-runtime` midnight-js
-5.0.1 uses: `npm run compile:counter` (needs the `compact` tool). The compiled keys equal the Git LFS objects of
+compiled with Compact 0.37.0, whose output checks runtime 0.22.0, the `@midnight-ntwrk/compact-runtime` midnight-js
+6.0.0 uses: `npm run compile:counter` (needs the `compact` tool). The compiled keys equal the Git LFS objects of
 midnight-js's own compiled counter (the `increment` prover key's SHA-256 matches its pointer).
 
 ## The CFT panel
@@ -59,13 +59,13 @@ The repository holds the generated contract code, the manifests, the ZKIR and th
 keys stay where the contract was compiled: dev and preview serve the whole directory at `/zk/cft/` from
 `CFT_MANAGED_DIR`, which must name the `contract/managed` directory of a
 [cft-client](https://github.com/SundaeSwap-finance/cft-client) checkout at the commit in `contracts/cft/SOURCE`,
-compiled with Compact 0.36.1 (set it before `npm run dev`; without it the CFT panel's keys are not served). They are
-streamed with
+compiled with Compact 0.37.0: `compact compile +0.37.0 contract/CftToken.compact contract/managed` there, as its own
+script uses 0.36.1. Set it before `npm run dev`; without it the CFT panel's keys are not served. They are streamed with
 `Content-Length`, `application/octet-stream` (`application/json` for the manifests), and the page's
 `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy` and `Cross-Origin-Resource-Policy: same-origin`; a
 missing file is a plain 404, never the HTML fallback. At start the server checks that the directory is the
 repository's build (its manifest's hash of `contract/index.js` equals the committed file's) and that it was compiled
-for the installed `@midnight-ntwrk/compact-runtime` (0.21.0); otherwise every `/zk/cft/` request is a 404 naming why.
+for the installed `@midnight-ntwrk/compact-runtime` (0.22.0); otherwise every `/zk/cft/` request is a 404 naming why.
 `vite build` does not copy the CFT's keys: a deployment places `<compiled>/compiler/`, `keys/` and `zkir/` at
 `/zk/cft/` of the page's origin, served with the same headers (the page's origin needs no CORS for them).
 

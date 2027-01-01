@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { validatePassword } from "@midnight-ntwrk/midnight-js-utils";
+import { validatePassword } from "@midnightntwrk/midnight-js-utils";
 
 /** A run of this many consecutive words of the phrase, or more, is redacted; single words are common English. */
 export const MIN_REDACTED_RUN = 3;

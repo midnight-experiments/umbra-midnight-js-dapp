@@ -1,4 +1,4 @@
-import type { ContractAddress, IntentHash, RawTokenType } from "@midnight-ntwrk/midnight-js-protocol/v9";
+import type { ContractAddress, IntentHash, RawTokenType } from "@midnightntwrk/midnight-js-protocol/v9";
 import {
   FailEntirely,
   FailFallible,
@@ -13,7 +13,7 @@ import {
   type TxStatus,
   type UnshieldedUtxo,
   type UnshieldedUtxos,
-} from "@midnight-ntwrk/midnight-js-types";
+} from "@midnightntwrk/midnight-js-types";
 
 import { eraOf } from "./era.js";
 import { UmbraDBProviderError } from "./errors.js";

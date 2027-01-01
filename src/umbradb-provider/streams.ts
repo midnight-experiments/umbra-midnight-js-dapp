@@ -1,4 +1,4 @@
-import type { ContractStateObservableConfig, PositionedRecord } from "@midnight-ntwrk/midnight-js-types";
+import type { ContractStateObservableConfig, PositionedRecord } from "@midnightntwrk/midnight-js-types";
 import { Observable } from "rxjs";
 
 import { UmbraDBProviderError } from "./errors.js";

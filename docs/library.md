@@ -80,14 +80,14 @@ session line and the log, and offers "Connect again" for the same wallet.
 ## The midnight-js packages
 
 `package.json` takes two packages from a release of
-[midnight-experiments/midnight-js](https://github.com/midnight-experiments/midnight-js/releases/tag/v5.0.1-umbradb.1),
-midnight-js 5.0.1 with `tx` optional; the other midnight-js packages come from npm at 5.0.1 and share them.
+[midnight-experiments/midnight-js](https://github.com/midnight-experiments/midnight-js/releases/tag/v6.0.0-umbradb.1),
+midnight-js 6.0.0 with `tx` optional; the other midnight-js packages come from npm at 6.0.0 and share them.
 
-| Package | What differs from 5.0.1 |
+| Package | What differs from 6.0.0 |
 |---|---|
-| `@midnight-ntwrk/midnight-js-contracts` | A record without `tx` is accepted; a `tx` that is present is checked for its era |
-| `@midnight-ntwrk/midnight-js-types` | `tx?` in `Ledger9FinalizedTxData` and `Ledger8FinalizedTxData` |
+| `@midnightntwrk/midnight-js-contracts` | A record without `tx` is accepted; a `tx` that is present is checked for its era |
+| `@midnightntwrk/midnight-js-types` | `tx?` in `Ledger9FinalizedTxData` and `Ledger8FinalizedTxData` |
 
-Their version is `5.0.1+umbradb.1`, which npm reads as 5.0.1. Keep both in `package.json`: npm takes one that is left
+Their version is `6.0.0+umbradb.1`, which npm reads as 6.0.0. Keep both in `package.json`: npm takes one that is left
 out from its registry, without the change and without a warning. `test/tx-optional.test.ts` fails, in `npm test` and
 in `npm run typecheck`, when the installed packages do not have the change.

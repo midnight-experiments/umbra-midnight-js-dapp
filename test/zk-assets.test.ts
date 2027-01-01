@@ -89,23 +89,23 @@ describe("the served directory check", () => {
   const index = join(COMMITTED, "contract/index.js");
 
   it("accepts the repository's own build at the installed runtime version", async () => {
-    expect(await checkManagedDir(COMMITTED, index, "0.21.0")).toEqual({ ok: true });
+    expect(await checkManagedDir(COMMITTED, index, "0.22.0")).toEqual({ ok: true });
   });
 
   it("refuses another runtime version, another build, and a directory without a manifest", async () => {
-    expect(await checkManagedDir(COMMITTED, index, "0.22.0")).toEqual({ ok: false, reason: `${COMMITTED} was compiled for Compact runtime 0.21.0, the installed one is 0.22.0` });
+    expect(await checkManagedDir(COMMITTED, index, "0.23.0")).toEqual({ ok: false, reason: `${COMMITTED} was compiled for Compact runtime 0.22.0, the installed one is 0.23.0` });
     const other = mkdtempSync(join(tmpdir(), "zk-other-"));
     try {
       cpSync(COMMITTED, other, { recursive: true });
       const edited = join(other, "contract/index.js");
       writeFileSync(edited, `${readFileSync(edited, "utf8")}\n// another build\n`);
       const hash = createHash("sha256").update(readFileSync(edited)).digest("hex");
-      const result = await checkManagedDir(COMMITTED, edited, "0.21.0");
+      const result = await checkManagedDir(COMMITTED, edited, "0.22.0");
       expect(result.ok).toBe(false);
-      expect(!result.ok && result.reason).toContain(`(contract/index.js 05ca1d35383f22af11e4cfb5b526a4621fa7d6a9dc74c80b7e5c267272d1d806 there, ${hash} here)`);
+      expect(!result.ok && result.reason).toContain(`(contract/index.js 13faeb16fd70c600af0cc1848ec014b93f50391739de5532c4cd3113963c5efa there, ${hash} here)`);
       rmSync(join(other, "compiler/contract-manifest.json"));
       copyFileSync(index, join(other, "contract/index.js"));
-      expect(await checkManagedDir(other, index, "0.21.0")).toEqual({ ok: false, reason: `${other} holds no compiler/contract-manifest.json` });
+      expect(await checkManagedDir(other, index, "0.22.0")).toEqual({ ok: false, reason: `${other} holds no compiler/contract-manifest.json` });
     } finally {
       rmSync(other, { recursive: true, force: true });
     }

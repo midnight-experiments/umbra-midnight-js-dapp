@@ -6,7 +6,7 @@ import type {
   ContractEventsPage,
   ContractEventSubscriptionFilter,
   PublicDataProvider,
-} from "@midnight-ntwrk/midnight-js-types";
+} from "@midnightntwrk/midnight-js-types";
 import { Observable } from "rxjs";
 
 import { notImplemented, UmbraDBProviderError } from "./errors.js";

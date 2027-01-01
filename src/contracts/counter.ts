@@ -1,12 +1,12 @@
 // The counter of midnight-js's test kit: ledger `round`, circuits `increment`, `decrement(amount)` and `reset`, each
 // also calling the witness `privateIncrement`, which counts the calls in the private state.
 
-import { deployContract, findDeployedContract } from "@midnight-ntwrk/midnight-js-contracts";
-import { CompiledContract } from "@midnight-ntwrk/midnight-js-protocol/v9/compact-js";
+import { deployContract, findDeployedContract } from "@midnightntwrk/midnight-js-contracts";
+import { CompiledContract } from "@midnightntwrk/midnight-js-protocol/v9/compact-js";
 // The Compact runtime's own `ContractState`: the generated `ledger()` reads states of its WebAssembly instance, not
 // the ledger's.
-import { ContractState, type WitnessContext } from "@midnight-ntwrk/midnight-js-protocol/v9/compact-runtime";
-import type { MidnightProviders, PublicDataProvider } from "@midnight-ntwrk/midnight-js-types";
+import { ContractState, type WitnessContext } from "@midnightntwrk/midnight-js-protocol/v9/compact-runtime";
+import type { MidnightProviders, PublicDataProvider } from "@midnightntwrk/midnight-js-types";
 
 import { Contract, type Ledger, ledger } from "../../contracts/counter/managed/contract/index.js";
 

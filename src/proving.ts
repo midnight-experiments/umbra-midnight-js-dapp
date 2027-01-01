@@ -9,10 +9,10 @@
 // to the wallet. Only each circuit's verifier key (about 2 KB) is kept, to check key locations and for `lookupKey`.
 
 import type { KeyMaterialProvider, ProvingProvider as WalletProvingProvider } from "@midnightntwrk/dapp-connector-api";
-import { InvalidArgumentError } from "@midnight-ntwrk/midnight-js-protocol/errors";
-import { type CostModel, Transaction } from "@midnight-ntwrk/midnight-js-protocol/v9";
-import { hashVerifierKey, parseContractKeyLocation } from "@midnight-ntwrk/midnight-js-protocol/v9/compact-js";
-import { createProofProviderFromHandlers, type ProofProvider } from "@midnight-ntwrk/midnight-js-types";
+import { InvalidArgumentError } from "@midnightntwrk/midnight-js-protocol/errors";
+import { type CostModel, Transaction } from "@midnightntwrk/midnight-js-protocol/v9";
+import { hashVerifierKey, parseContractKeyLocation } from "@midnightntwrk/midnight-js-protocol/v9/compact-js";
+import { createProofProviderFromHandlers, type ProofProvider } from "@midnightntwrk/midnight-js-types";
 
 /** The artifacts of a contract, by circuit: what `FetchZkConfigProvider` serves. */
 export type ArtifactSource = {
